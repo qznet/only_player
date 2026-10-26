@@ -3,8 +3,9 @@ name: Build armeabi-v7a APK
 on:
   workflow_dispatch:
   schedule:
-    # 每日 UTC 18:00，即北京时间次日 02:00
-    - cron: '0 18 * * *'
+    # 每月 1 号跑一次（日常构建一律 workflow_dispatch）。
+    # cron 是 UTC：UTC 1 日 01:00 = 北京时间 1 日 09:00。
+    - cron: '0 1 1 * *'
 
 permissions:
   contents: write
