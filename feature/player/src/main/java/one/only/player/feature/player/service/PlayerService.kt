@@ -1778,7 +1778,6 @@ class PlayerService : MediaSessionService() {
         val renderersFactory = NormalizingRenderersFactory(
             context = applicationContext,
             audioProcessors = audioEffectsCoordinator.createAudioProcessors(preferences),
-            shouldUseAudioExtensionFallback = shouldUseAudioExtensionFallback,
             audioModeController = audioModeController,
             downmixNarrowRoute = preferences.isDownmixNarrowRouteEnabled,
             shouldUseWindowsMediaFallback = decoderPriority != DecoderPriority.DEVICE_ONLY,

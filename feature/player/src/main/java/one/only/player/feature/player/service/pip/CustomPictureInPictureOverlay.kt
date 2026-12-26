@@ -2010,8 +2010,6 @@ internal class CustomPictureInPictureOverlay(
             Rect(0, 0, point.x, point.y)
         }
 
-    private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).roundToInt()
-
     private fun registerConfigurationCallbacks() {
         if (isConfigurationCallbackRegistered) return
         context.applicationContext.registerComponentCallbacks(configurationCallbacks)
