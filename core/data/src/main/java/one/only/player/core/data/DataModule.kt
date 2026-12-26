@@ -5,6 +5,8 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import one.only.player.core.data.mcp.HttpMcpClientRepository
+import one.only.player.core.data.mcp.McpClientRepository
 import one.only.player.core.data.repository.AndroidSubtitleFontFileValidator
 import one.only.player.core.data.repository.FavoriteRepository
 import one.only.player.core.data.repository.LocalFavoriteRepository
@@ -14,6 +16,7 @@ import one.only.player.core.data.repository.LocalPlaylistRepository
 import one.only.player.core.data.repository.LocalPreferencesRepository
 import one.only.player.core.data.repository.LocalRemoteServerRepository
 import one.only.player.core.data.repository.LocalSearchHistoryRepository
+import one.only.player.core.data.repository.LocalSubtitleDirectoryRepository
 import one.only.player.core.data.repository.LocalSubtitleFontRepository
 import one.only.player.core.data.repository.MediaRepository
 import one.only.player.core.data.repository.PlaybackMarkRepository
@@ -22,6 +25,7 @@ import one.only.player.core.data.repository.PreferencesRepository
 import one.only.player.core.data.repository.RemoteServerRepository
 import one.only.player.core.data.repository.RemoteSubtitleSearchRepository
 import one.only.player.core.data.repository.SearchHistoryRepository
+import one.only.player.core.data.repository.SubtitleDirectoryRepository
 import one.only.player.core.data.repository.SubtitleFontFileValidator
 import one.only.player.core.data.repository.SubtitleFontRepository
 import one.only.player.core.data.repository.SubtitleSearchRepository
@@ -78,6 +82,12 @@ interface DataModule {
     ): SubtitleFontRepository
 
     @Binds
+    @Singleton
+    fun bindsSubtitleDirectoryRepository(
+        repository: LocalSubtitleDirectoryRepository,
+    ): SubtitleDirectoryRepository
+
+    @Binds
     fun bindsSubtitleFontFileValidator(
         subtitleFontFileValidator: AndroidSubtitleFontFileValidator,
     ): SubtitleFontFileValidator
@@ -87,4 +97,10 @@ interface DataModule {
     fun bindsSubtitleSearchRepository(
         subtitleSearchRepository: RemoteSubtitleSearchRepository,
     ): SubtitleSearchRepository
+
+    @Binds
+    @Singleton
+    fun bindsMcpClientRepository(
+        mcpClientRepository: HttpMcpClientRepository,
+    ): McpClientRepository
 }

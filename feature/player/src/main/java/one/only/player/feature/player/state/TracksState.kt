@@ -11,6 +11,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.listen
 import androidx.media3.common.util.UnstableApi
+import one.only.player.feature.player.extensions.ExternalAudioTrack
+import one.only.player.feature.player.extensions.addedAudioTracks
 import one.only.player.feature.player.extensions.addedSubtitleIds
 import one.only.player.feature.player.extensions.switchTrack
 
@@ -29,11 +31,24 @@ class TracksState(
     private val player: Player,
     private val trackType: @C.TrackType Int,
 ) {
+    var mediaId: String? by mutableStateOf(null)
+        private set
+
+    var allTracks: List<Tracks.Group> by mutableStateOf(emptyList())
+        private set
+
     var tracks: List<Tracks.Group> by mutableStateOf(emptyList())
         private set
 
     var addedSubtitleIds: List<String> by mutableStateOf(emptyList())
         private set
+
+    var addedAudioTracks: List<ExternalAudioTrack> by mutableStateOf(emptyList())
+        private set
+
+    init {
+        updateTracks()
+    }
 
     fun switchTrack(index: Int) {
         player.switchTrack(trackType, index)
@@ -56,7 +71,12 @@ class TracksState(
     }
 
     private fun updateTracks() {
-        tracks = player.currentTracks.groups.filter { it.type == trackType && it.isSupported }
+        mediaId = player.currentMediaItem?.mediaId
+        // 兼容回退播放的杜比视界等轨道可能出现 isSelected=true 但 isSupported=false，需保留完整列表供展示与检测。
+        val matchingGroups = player.currentTracks.groups.filter { it.type == trackType }
+        allTracks = matchingGroups
+        tracks = matchingGroups.filter { it.isSupported }
         addedSubtitleIds = player.currentMediaItem?.mediaMetadata?.addedSubtitleIds.orEmpty()
+        addedAudioTracks = player.currentMediaItem?.mediaMetadata?.addedAudioTracks.orEmpty()
     }
 }

@@ -3,11 +3,13 @@ package one.only.player.settings.screens.medialibrary
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -21,8 +23,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import one.only.player.core.model.ApplicationPreferences
 import one.only.player.core.model.StoragePath
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CardItemGap
 import one.only.player.core.ui.components.ClickablePreferenceItem
 import one.only.player.core.ui.components.PageContentTopPadding
@@ -33,7 +37,6 @@ import one.only.player.core.ui.extensions.plus
 import one.only.player.core.ui.extensions.withBottomFallback
 import one.only.player.core.ui.theme.OnlyPlayerTheme
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -65,6 +68,7 @@ private fun ScanFolderPreferencesContent(
     val scanFolders = uiState.preferences.scanFolders
 
     val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
 
     AppScaffold(
         topBar = {
@@ -88,48 +92,56 @@ private fun ScanFolderPreferencesContent(
             )
         },
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = innerPadding.withBottomFallback() +
-                PaddingValues(top = PageContentTopPadding) +
-                PaddingValues(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(CardItemGap),
-        ) {
-            itemsIndexed(scanFolders) { index, folderPath ->
-                PreferenceItem(
-                    modifier = Modifier.testTag("item_settings_scan_folder_$index"),
-                    title = folderPath.name,
-                    description = folderPath.value,
-                    icon = AppIcons.Folder,
-                    isEnabled = true,
-                    trailingContent = {
-                        MiuixIconButton(
-                            onClick = { onEvent(ScanFolderPreferencesUiEvent.RemoveFolder(folderPath)) },
-                            modifier = Modifier.testTag("button_remove_scan_folder_$index"),
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.Delete,
-                                contentDescription = stringResource(id = R.string.delete),
-                                tint = MiuixTheme.colorScheme.onBackground,
-                            )
-                        }
-                    },
-                )
-            }
+        val contentPadding = innerPadding.withBottomFallback()
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = contentPadding +
+                    PaddingValues(top = PageContentTopPadding) +
+                    PaddingValues(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(CardItemGap),
+            ) {
+                itemsIndexed(scanFolders) { index, folderPath ->
+                    PreferenceItem(
+                        modifier = Modifier.testTag("item_settings_scan_folder_$index"),
+                        title = folderPath.name,
+                        description = folderPath.value,
+                        icon = AppIcons.Folder,
+                        isEnabled = true,
+                        trailingContent = {
+                            MiuixIconButton(
+                                onClick = { onEvent(ScanFolderPreferencesUiEvent.RemoveFolder(folderPath)) },
+                                modifier = Modifier.testTag("button_remove_scan_folder_$index"),
+                            ) {
+                                MiuixIcon(
+                                    imageVector = AppIcons.Delete,
+                                    contentDescription = stringResource(id = R.string.delete),
+                                    tint = MiuixTheme.colorScheme.onBackground,
+                                )
+                            }
+                        },
+                    )
+                }
 
-            item {
-                ClickablePreferenceItem(
-                    modifier = Modifier
-                        .padding(top = if (scanFolders.isEmpty()) 0.dp else SettingsGroupGap)
-                        .testTag("item_settings_add_scan_folder"),
-                    title = stringResource(id = R.string.add_folder),
-                    description = stringResource(id = R.string.scan_folders_empty_desc).takeIf { scanFolders.isEmpty() },
-                    icon = AppIcons.Add,
-                    onClick = { directoryPickerLauncher.launch(null) },
-                )
+                item {
+                    ClickablePreferenceItem(
+                        modifier = Modifier
+                            .padding(top = if (scanFolders.isEmpty()) 0.dp else SettingsGroupGap)
+                            .testTag("item_settings_add_scan_folder"),
+                        title = stringResource(id = R.string.add_folder),
+                        description = stringResource(id = R.string.scan_folders_empty_desc).takeIf { scanFolders.isEmpty() },
+                        icon = AppIcons.Add,
+                        onClick = { directoryPickerLauncher.launch(null) },
+                    )
+                }
             }
+            AppVerticalScrollbar(
+                state = listState,
+                contentPadding = contentPadding,
+            )
         }
     }
 }

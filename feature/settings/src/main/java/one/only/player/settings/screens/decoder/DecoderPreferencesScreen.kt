@@ -1,6 +1,7 @@
 package one.only.player.settings.screens.decoder
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -25,8 +26,11 @@ import kotlin.math.roundToInt
 import one.only.player.core.model.DecoderPriority
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppDialogHost
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.ClickablePreferenceItem
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.components.PreferenceGroup
@@ -44,13 +48,13 @@ import one.only.player.core.ui.components.VIDEO_SATURATION_INT_RANGE
 import one.only.player.core.ui.components.VIDEO_SHARPENING_INT_RANGE
 import one.only.player.core.ui.components.VideoFilterPresetPickerDialog
 import one.only.player.core.ui.components.sliderStepCount
+import one.only.player.core.ui.components.videoFilterPresetLabel
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.withBottomFallback
 import one.only.player.core.ui.theme.OnlyPlayerTheme
 import one.only.player.settings.composables.OptionsDialog
 import one.only.player.settings.extensions.name
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -77,6 +81,7 @@ private fun DecoderPreferencesContent(
     val preferences = uiState.preferences
 
     val scrollBehavior = MiuixScrollBehavior()
+    val scrollState = rememberScrollState()
 
     AppScaffold(
         topBar = {
@@ -100,33 +105,40 @@ private fun DecoderPreferencesContent(
             )
         },
     ) { innerPadding ->
-        TvInitialFocusColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .verticalScroll(state = rememberScrollState())
-                .padding(innerPadding.withBottomFallback())
-                .padding(top = PageContentTopPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap),
-        ) {
-            PreferenceGroup {
-                ClickablePreferenceItem(
-                    modifier = Modifier.testTag("item_settings_decoder_priority"),
-                    title = stringResource(R.string.decoder_priority),
-                    description = preferences.decoderPriority.name(),
-                    icon = AppIcons.Priority,
-                    onClick = { onEvent(DecoderPreferencesUiEvent.ShowDialog(DecoderPreferenceDialog.DecoderPriorityDialog)) },
+        val contentPadding = innerPadding.withBottomFallback()
+        Box(modifier = Modifier.fillMaxSize()) {
+            TvInitialFocusColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .verticalScroll(state = scrollState)
+                    .padding(contentPadding)
+                    .padding(top = PageContentTopPadding)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(SettingsGroupGap),
+            ) {
+                PreferenceGroup {
+                    ClickablePreferenceItem(
+                        modifier = Modifier.testTag("item_settings_decoder_priority"),
+                        title = stringResource(R.string.decoder_priority),
+                        description = preferences.decoderPriority.name(),
+                        icon = AppIcons.Priority,
+                        onClick = { onEvent(DecoderPreferencesUiEvent.ShowDialog(DecoderPreferenceDialog.DecoderPriorityDialog)) },
+                    )
+                }
+
+                VideoFiltersSettings(
+                    preferences = preferences,
+                    onEvent = onEvent,
                 )
             }
-
-            VideoFiltersSettings(
-                preferences = preferences,
-                onEvent = onEvent,
+            AppVerticalScrollbar(
+                state = scrollState,
+                contentPadding = contentPadding,
             )
         }
 
-        uiState.showDialog?.let { showDialog ->
+        AppDialogHost(dialog = uiState.showDialog) { showDialog ->
             when (showDialog) {
                 DecoderPreferenceDialog.DecoderPriorityDialog -> {
                     OptionsDialog(
@@ -149,6 +161,10 @@ private fun DecoderPreferencesContent(
                 DecoderPreferenceDialog.VideoFilterPresets -> {
                     VideoFilterPresetPickerDialog(
                         preferences = preferences,
+                        onApplyBuiltInPreset = {
+                            onEvent(DecoderPreferencesUiEvent.ApplyVideoFilterBuiltInPreset(it))
+                            onEvent(DecoderPreferencesUiEvent.ShowDialog(null))
+                        },
                         onApplyPreset = {
                             onEvent(DecoderPreferencesUiEvent.ApplyVideoFilterPreset(it))
                             onEvent(DecoderPreferencesUiEvent.ShowDialog(null))
@@ -189,13 +205,14 @@ private fun VideoFiltersSettings(
             modifier = Modifier.testTag("switch_settings_video_filters"),
             title = stringResource(R.string.enable_video_filters),
             description = stringResource(R.string.enable_video_filters_description),
-            icon = AppIcons.Brightness,
+            icon = AppIcons.Magic,
             isChecked = preferences.shouldApplyVideoFilters,
             onClick = { onEvent(DecoderPreferencesUiEvent.ToggleVideoFilters) },
         )
         ClickablePreferenceItem(
             modifier = Modifier.testTag("item_settings_video_filter_presets"),
             title = stringResource(R.string.video_filter_presets),
+            description = preferences.videoFilterPresetLabel(),
             icon = AppIcons.ColorFilter,
             onClick = { onEvent(DecoderPreferencesUiEvent.ShowDialog(DecoderPreferenceDialog.VideoFilterPresets)) },
         )
@@ -209,7 +226,7 @@ private fun VideoFiltersSettings(
             modifier = Modifier.testTag("item_settings_video_brightness"),
             title = stringResource(R.string.video_brightness),
             description = signedPercent(draftPreferences.videoBrightness),
-            icon = AppIcons.Exposure,
+            icon = AppIcons.Brightness,
             isEnabled = preferences.shouldApplyVideoFilters,
             value = draftPreferences.videoBrightness,
             valueRange = PlayerPreferences.MIN_VIDEO_BRIGHTNESS..PlayerPreferences.MAX_VIDEO_BRIGHTNESS,
@@ -233,7 +250,7 @@ private fun VideoFiltersSettings(
             modifier = Modifier.testTag("item_settings_video_contrast"),
             title = stringResource(R.string.video_contrast),
             description = signedPercent(draftPreferences.videoContrast),
-            icon = AppIcons.Drop,
+            icon = AppIcons.Exposure,
             isEnabled = preferences.shouldApplyVideoFilters,
             value = draftPreferences.videoContrast,
             valueRange = PlayerPreferences.MIN_VIDEO_CONTRAST..PlayerPreferences.MAX_VIDEO_CONTRAST,
@@ -281,7 +298,7 @@ private fun VideoFiltersSettings(
             modifier = Modifier.testTag("item_settings_video_hue"),
             title = stringResource(R.string.video_hue),
             description = stringResource(R.string.degrees, draftPreferences.videoHue.toInt()),
-            icon = AppIcons.ChartLine,
+            icon = AppIcons.ColorHue,
             isEnabled = preferences.shouldApplyVideoFilters,
             value = draftPreferences.videoHue,
             valueRange = PlayerPreferences.MIN_VIDEO_HUE..PlayerPreferences.MAX_VIDEO_HUE,
@@ -305,7 +322,7 @@ private fun VideoFiltersSettings(
             modifier = Modifier.testTag("item_settings_video_gamma"),
             title = stringResource(R.string.video_gamma),
             description = stringResource(R.string.percent, (draftPreferences.videoGamma * 100).roundToInt()),
-            icon = AppIcons.Focus,
+            icon = AppIcons.ChartLine,
             isEnabled = preferences.shouldApplyVideoFilters,
             value = draftPreferences.videoGamma,
             valueRange = PlayerPreferences.MIN_VIDEO_GAMMA..PlayerPreferences.MAX_VIDEO_GAMMA,
@@ -329,7 +346,7 @@ private fun VideoFiltersSettings(
             modifier = Modifier.testTag("item_settings_video_sharpening"),
             title = stringResource(R.string.video_sharpening),
             description = stringResource(R.string.percent, (draftPreferences.videoSharpening * 100).toInt()),
-            icon = AppIcons.Sensitivity,
+            icon = AppIcons.Focus,
             isEnabled = preferences.shouldApplyVideoFilters,
             value = draftPreferences.videoSharpening,
             valueRange = PlayerPreferences.DEFAULT_VIDEO_SHARPENING..PlayerPreferences.MAX_VIDEO_SHARPENING,

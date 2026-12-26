@@ -1,9 +1,12 @@
 package one.only.player.feature.videopicker.composables
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,27 +36,45 @@ fun FolderItem(
     isRecentlyPlayedFolder: Boolean,
     preferences: ApplicationPreferences,
     layoutMode: MediaLayoutMode = preferences.folderLayoutMode,
+    isSingleColumn: Boolean = false,
+    shouldScrollName: Boolean = false,
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
+    isEnabled: Boolean = true,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
 ) {
-    when (layoutMode) {
-        MediaLayoutMode.LIST -> FolderListItem(
+    when {
+        layoutMode == MediaLayoutMode.LIST -> FolderListItem(
             folder = folder,
             isRecentlyPlayedFolder = isRecentlyPlayedFolder,
             preferences = preferences,
+            shouldScrollName = shouldScrollName,
             modifier = modifier,
             isSelected = isSelected,
+            isEnabled = isEnabled,
             onClick = onClick,
             onLongClick = onLongClick,
         )
-        MediaLayoutMode.GRID -> FolderGridItem(
+        isSingleColumn -> FolderSingleColumnCardItem(
             folder = folder,
             isRecentlyPlayedFolder = isRecentlyPlayedFolder,
             preferences = preferences,
+            shouldScrollName = shouldScrollName,
             modifier = modifier,
             isSelected = isSelected,
+            isEnabled = isEnabled,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+        else -> FolderGridItem(
+            folder = folder,
+            isRecentlyPlayedFolder = isRecentlyPlayedFolder,
+            preferences = preferences,
+            shouldScrollName = shouldScrollName,
+            modifier = modifier,
+            isSelected = isSelected,
+            isEnabled = isEnabled,
             onClick = onClick,
             onLongClick = onLongClick,
         )
@@ -65,14 +86,17 @@ private fun FolderListItem(
     folder: Folder,
     isRecentlyPlayedFolder: Boolean,
     preferences: ApplicationPreferences,
+    shouldScrollName: Boolean,
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
+    isEnabled: Boolean = true,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
 ) {
     CardListItem(
         modifier = modifier.testTag("item_folder_${folder.name}"),
         isSelected = false,
+        isEnabled = isEnabled,
         containerColor = Color.Transparent,
         contentPadding = PaddingValues(MediaItemContentPadding),
         onClick = onClick,
@@ -84,11 +108,73 @@ private fun FolderListItem(
             SelectionCheckIndicator(isSelected = isSelected)
         },
         content = {
-            Text(
+            FolderName(
                 text = folder.localizedName(),
-                maxLines = 2,
-                style = MiuixTheme.textStyles.title4,
-                overflow = TextOverflow.Ellipsis,
+                shouldScroll = shouldScrollName,
+                color = folderTitleColor(isRecentlyPlayedFolder, preferences),
+            )
+        },
+        supportingContent = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (preferences.shouldShowPathField) {
+                    Text(
+                        text = folder.path.substringBeforeLast("/"),
+                        maxLines = 1,
+                        style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Normal),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        overflow = TextOverflow.MiddleEllipsis,
+                    )
+                }
+                MediaMetaText(parts = folder.metaParts(preferences))
+            }
+        },
+    )
+}
+
+@Composable
+private fun FolderSingleColumnCardItem(
+    folder: Folder,
+    isRecentlyPlayedFolder: Boolean,
+    preferences: ApplicationPreferences,
+    shouldScrollName: Boolean,
+    modifier: Modifier = Modifier,
+    isSelected: Boolean = false,
+    isEnabled: Boolean = true,
+    onClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+) {
+    val borderStroke = if (isSelected) {
+        BorderStroke(1.5.dp, MiuixTheme.colorScheme.primary)
+    } else {
+        BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f))
+    }
+    CardListItem(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = SingleColumnCardHorizontalPadding,
+                vertical = SingleColumnCardVerticalPadding,
+            )
+            .testTag("item_folder_${folder.name}")
+            .border(borderStroke, SingleColumnCardShape),
+        isSelected = false,
+        isEnabled = isEnabled,
+        containerColor = MiuixTheme.colorScheme.surfaceContainer,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        onClick = onClick,
+        onLongClick = onLongClick,
+        leadingContent = {
+            FolderThumbnail()
+        },
+        trailingContent = {
+            SelectionCheckIndicator(isSelected = isSelected)
+        },
+        content = {
+            FolderName(
+                text = folder.localizedName(),
+                shouldScroll = shouldScrollName,
                 color = folderTitleColor(isRecentlyPlayedFolder, preferences),
             )
         },
@@ -116,8 +202,10 @@ private fun FolderGridItem(
     folder: Folder,
     isRecentlyPlayedFolder: Boolean,
     preferences: ApplicationPreferences,
+    shouldScrollName: Boolean,
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
+    isEnabled: Boolean = true,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -126,6 +214,7 @@ private fun FolderGridItem(
             .fillMaxWidth()
             .testTag("item_folder_${folder.name}"),
         isSelected = false,
+        isEnabled = isEnabled,
         containerColor = Color.Transparent,
         contentPadding = PaddingValues(MediaItemContentPadding),
         onClick = onClick,
@@ -146,11 +235,9 @@ private fun FolderGridItem(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(
+                    FolderName(
                         text = folder.localizedName(),
-                        maxLines = 2,
-                        style = MiuixTheme.textStyles.title4,
-                        overflow = TextOverflow.Ellipsis,
+                        shouldScroll = shouldScrollName,
                         color = folderTitleColor(isRecentlyPlayedFolder, preferences),
                         textAlign = TextAlign.Center,
                     )
@@ -198,9 +285,10 @@ private fun Folder.metaParts(preferences: ApplicationPreferences): List<String> 
 @Composable
 fun FolderItemRecentlyPlayedPreview() {
     OnlyPlayerTheme {
-        FolderListItem(
+        FolderItem(
             folder = Folder.sample,
             preferences = ApplicationPreferences(),
+            layoutMode = MediaLayoutMode.LIST,
             isRecentlyPlayedFolder = true,
         )
     }
@@ -210,9 +298,10 @@ fun FolderItemRecentlyPlayedPreview() {
 @Composable
 fun FolderItemPreview() {
     OnlyPlayerTheme {
-        FolderListItem(
+        FolderItem(
             folder = Folder.sample.copy(folderList = listOf(Folder.sample)),
             preferences = ApplicationPreferences(),
+            layoutMode = MediaLayoutMode.LIST,
             isRecentlyPlayedFolder = false,
         )
     }
@@ -222,9 +311,10 @@ fun FolderItemPreview() {
 @Composable
 fun FolderGridViewPreview() {
     OnlyPlayerTheme {
-        FolderGridItem(
+        FolderItem(
             folder = Folder.sample.copy(folderList = listOf(Folder.sample)),
             preferences = ApplicationPreferences(),
+            layoutMode = MediaLayoutMode.GRID,
             isRecentlyPlayedFolder = true,
         )
     }

@@ -5,10 +5,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavOptions
-import androidx.navigation.compose.composable
 import kotlinx.serialization.Serializable
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Video
+import one.only.player.core.ui.navigation.miuixComposable
 import one.only.player.feature.videopicker.screens.mediapicker.MediaPickerRoute
 
 const val folderIdArg = "folderId"
@@ -68,6 +68,8 @@ fun NavGraphBuilder.mediaPickerScreen(
     onPlayUri: (uri: Uri) -> Unit,
     onFolderClick: (folderPath: String, screenMode: MediaPickerScreenMode) -> Unit,
     onAncestorFolderClick: (folderPath: String, screenMode: MediaPickerScreenMode) -> Unit,
+    onNavigateMoveRoot: () -> Unit = onNavigateHome,
+    onMoveAncestorFolderClick: (folderPath: String) -> Unit = { onAncestorFolderClick(it, MediaPickerScreenMode.LIBRARY) },
     onRecycleBinClick: () -> Unit,
     onSearchClick: () -> Unit,
     onHistoryClick: () -> Unit,
@@ -79,7 +81,7 @@ fun NavGraphBuilder.mediaPickerScreen(
     onMoveSelectionStarted: () -> Unit,
     onMoveSelectionClosed: () -> Unit,
 ) {
-    composable<MediaPickerRoute> {
+    miuixComposable<MediaPickerRoute> {
         MediaPickerRoute(
             onPlayVideo = onPlayVideo,
             onPlayUri = onPlayUri,
@@ -87,6 +89,8 @@ fun NavGraphBuilder.mediaPickerScreen(
             onNavigateHome = onNavigateHome,
             onFolderClick = onFolderClick,
             onAncestorFolderClick = onAncestorFolderClick,
+            onNavigateMoveRoot = onNavigateMoveRoot,
+            onMoveAncestorFolderClick = onMoveAncestorFolderClick,
             onRecycleBinClick = onRecycleBinClick,
             onSearchClick = onSearchClick,
             onHistoryClick = onHistoryClick,

@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import one.only.player.core.model.PlayerControl
+import one.only.player.core.model.PlayerControlsLayout
+import one.only.player.core.model.isCentered
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
 
@@ -20,7 +22,8 @@ fun PlayerControl.labelRes(): Int = when (this) {
     PlayerControl.PLAYBACK_SPEED -> R.string.select_playback_speed
     PlayerControl.AUDIO -> R.string.select_audio_track
     PlayerControl.AUDIO_EQUALIZER -> R.string.audio_equalizer
-    PlayerControl.SUBTITLE -> R.string.select_subtitle_track
+    PlayerControl.SUBTITLE -> R.string.subtitle_management
+    PlayerControl.SUBTITLE_STYLE -> R.string.subtitle_style
     PlayerControl.PREVIOUS -> R.string.player_controls_previous
     PlayerControl.PLAY_PAUSE -> R.string.player_controls_play_pause
     PlayerControl.NEXT -> R.string.player_controls_next
@@ -36,16 +39,19 @@ fun PlayerControl.labelRes(): Int = when (this) {
     PlayerControl.SCREENSHOT -> R.string.take_screenshot
     PlayerControl.BACKGROUND_PLAY -> R.string.background_play
     PlayerControl.LOOP -> R.string.loop_mode
+    PlayerControl.AB_LOOP -> R.string.ab_loop
     PlayerControl.SHUFFLE -> R.string.shuffle
     PlayerControl.SLEEP_TIMER -> R.string.sleep_timer
     PlayerControl.ROTATE -> R.string.screen_rotation
     PlayerControl.MIRROR_VIDEO -> R.string.mirror_video
     PlayerControl.VIDEO_INFO -> R.string.video_info
+    PlayerControl.CAST -> R.string.cast
 }
 
 @Composable
 fun PlayerControl.label(): String = stringResource(labelRes())
 
+@Composable
 fun PlayerControl.icon(): ImageVector = when (this) {
     PlayerControl.BACK -> AppIcons.ArrowBack
     PlayerControl.PLAYLIST -> AppIcons.PlaylistPlay
@@ -53,6 +59,7 @@ fun PlayerControl.icon(): ImageVector = when (this) {
     PlayerControl.AUDIO -> AppIcons.Audio
     PlayerControl.AUDIO_EQUALIZER -> AppIcons.Equalizer
     PlayerControl.SUBTITLE -> AppIcons.Subtitle
+    PlayerControl.SUBTITLE_STYLE -> AppIcons.FontSize
     PlayerControl.PREVIOUS -> AppIcons.SkipPrevious
     PlayerControl.PLAY_PAUSE -> AppIcons.Play
     PlayerControl.NEXT -> AppIcons.SkipNext
@@ -68,11 +75,13 @@ fun PlayerControl.icon(): ImageVector = when (this) {
     PlayerControl.SCREENSHOT -> AppIcons.Screenshot
     PlayerControl.BACKGROUND_PLAY -> AppIcons.Headset
     PlayerControl.LOOP -> AppIcons.Loop
+    PlayerControl.AB_LOOP -> AppIcons.AbLoop
     PlayerControl.SHUFFLE -> AppIcons.Shuffle
     PlayerControl.SLEEP_TIMER -> AppIcons.Timer
     PlayerControl.ROTATE -> AppIcons.Rotation
     PlayerControl.MIRROR_VIDEO -> AppIcons.Size
     PlayerControl.VIDEO_INFO -> AppIcons.Info
+    PlayerControl.CAST -> AppIcons.Cast
 }
 
 data class PlayerCornerControlsCapacity(
@@ -80,14 +89,27 @@ data class PlayerCornerControlsCapacity(
     val bottomRight: Int,
 )
 
-// 角落控件可无限编排，容量只决定各方向一次最多显示多少个。
-fun playerCornerControlsCapacity(isPortrait: Boolean): PlayerCornerControlsCapacity = if (isPortrait) {
-    PlayerCornerControlsCapacity(
+// 角落控件可无限编排，容量只决定各方向一次最多显示多少个；居中布局会释放底栏左侧空间。
+fun playerCornerControlsCapacity(
+    isPortrait: Boolean,
+    controlsLayout: PlayerControlsLayout = PlayerControlsLayout.CLASSIC,
+): PlayerCornerControlsCapacity = when {
+    isPortrait && controlsLayout.isCentered -> PlayerCornerControlsCapacity(
+        topRight = 5,
+        bottomRight = 5,
+    )
+
+    isPortrait -> PlayerCornerControlsCapacity(
         topRight = 5,
         bottomRight = 3,
     )
-} else {
-    PlayerCornerControlsCapacity(
+
+    controlsLayout.isCentered -> PlayerCornerControlsCapacity(
+        topRight = 9,
+        bottomRight = 8,
+    )
+
+    else -> PlayerCornerControlsCapacity(
         topRight = 9,
         bottomRight = 6,
     )

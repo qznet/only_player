@@ -4,6 +4,30 @@
 
 -dontobfuscate
 
+# 保留 Matroska 轨道适配和章节发布需要访问的字段。
+-keepclassmembers class androidx.media3.extractor.mkv.MatroskaExtractor {
+    private androidx.media3.extractor.mkv.EbmlReader reader;
+    private android.util.SparseArray tracks;
+    private androidx.media3.extractor.mkv.MatroskaExtractor$Track currentTrack;
+}
+-keep class androidx.media3.extractor.mkv.DefaultEbmlReader {
+    private androidx.media3.extractor.mkv.EbmlProcessor processor;
+}
+-keep class androidx.media3.extractor.mkv.MatroskaExtractor$Track {
+    byte[] codecPrivate;
+    androidx.media3.common.Format format;
+    public androidx.media3.extractor.TrackOutput output;
+    boolean waitingForDtsAnalysis;
+}
+
+# 保留 QuickTime PCM 音频描述适配需要访问的字段。
+-keepclassmembers class androidx.media3.extractor.mp4.Mp4Extractor {
+    private androidx.media3.common.util.ParsableByteArray atomData;
+}
+-keepclassmembers class androidx.media3.extractor.mp4.FragmentedMp4Extractor {
+    private androidx.media3.common.util.ParsableByteArray atomData;
+}
+
 -dontwarn javax.el.BeanELResolver
 -dontwarn javax.el.ELContext
 -dontwarn javax.el.ELResolver

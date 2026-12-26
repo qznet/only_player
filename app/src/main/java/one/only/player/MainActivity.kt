@@ -1,5 +1,6 @@
 package one.only.player
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -9,16 +10,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,26 +37,41 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavHostController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import one.only.player.core.common.Logger
 import one.only.player.core.common.createManageExternalStorageAccessIntent
 import one.only.player.core.common.extensions.applyPrivacyProtection
 import one.only.player.core.common.extensions.resolvePrivacyPreviewScrim
 import one.only.player.core.common.hasManageExternalStorageAccess
 import one.only.player.core.common.storagePermission
+import one.only.player.core.datastore.readPersistedApplicationPreferences
 import one.only.player.core.media.services.MediaService
 import one.only.player.core.media.sync.MediaSynchronizer
+import one.only.player.core.model.AppIconStyle
+import one.only.player.core.model.AppScale
+import one.only.player.core.model.ApplicationPreferences
+import one.only.player.core.model.NavigationBarStyle
+import one.only.player.core.model.PopupMenuStyle
 import one.only.player.core.model.ThemeConfig
+import one.only.player.core.model.TopBarStyle
 import one.only.player.core.ui.R as UiR
 import one.only.player.core.ui.components.AppDialog
+import one.only.player.core.ui.components.AppDialogHost
 import one.only.player.core.ui.components.AppUpdateDialog
+import one.only.player.core.ui.components.LocalPopupMenuStyle
 import one.only.player.core.ui.components.LocalTopBarBlur
+import one.only.player.core.ui.components.LocalTopBarStyle
 import one.only.player.core.ui.composables.rememberRuntimePermissionState
-import one.only.player.core.ui.extensions.LocalRootBottomBarPadding
+import one.only.player.core.ui.designsystem.LocalAppIconStyle
+import one.only.player.core.ui.extensions.scaledAppContext
+import one.only.player.core.ui.navigation.MiuixNavHost
+import one.only.player.core.ui.navigation.miuixComposable
+import one.only.player.core.ui.navigation.rememberMiuixNavController
 import one.only.player.core.ui.theme.OnlyPlayerTheme
 import one.only.player.crash.StartupRecovery
 import one.only.player.crash.StartupStage
@@ -71,7 +88,6 @@ import one.only.player.navigation.DebugPageRoute
 import one.only.player.navigation.FavoritesRootPage
 import one.only.player.navigation.MediaRootPage
 import one.only.player.navigation.NavigationBarColorEffect
-import one.only.player.navigation.RootBottomBar
 import one.only.player.navigation.RootDestination
 import one.only.player.navigation.RootNavigationState
 import one.only.player.navigation.RootPagerRoute
@@ -79,14 +95,6 @@ import one.only.player.navigation.RootScaffold
 import one.only.player.navigation.SettingsRootPage
 import one.only.player.navigation.cloudDetailNavGraph
 import one.only.player.navigation.mediaDetailNavGraph
-import one.only.player.navigation.pageEnterTransition
-import one.only.player.navigation.pageExitTransition
-import one.only.player.navigation.pagePopEnterTransition
-import one.only.player.navigation.pagePopExitTransition
-import one.only.player.navigation.pagePredictivePopEnterTransition
-import one.only.player.navigation.pagePredictivePopExitTransition
-import one.only.player.navigation.rememberRootBlurBackdrop
-import one.only.player.navigation.rememberRootBottomBarPadding
 import one.only.player.navigation.rememberRootNavigationState
 import one.only.player.navigation.rememberVisibleRootDestinations
 import one.only.player.navigation.settingsDetailNavGraph
@@ -99,29 +107,44 @@ import one.only.player.settings.navigation.navigateToGeneralPreferences
 import one.only.player.settings.navigation.navigateToGesturePreferences
 import one.only.player.settings.navigation.navigateToLibraries
 import one.only.player.settings.navigation.navigateToLogs
+import one.only.player.settings.navigation.navigateToMcpPreferences
 import one.only.player.settings.navigation.navigateToMediaLibraryPreferencesScreen
 import one.only.player.settings.navigation.navigateToPlayerControlsCustomize
 import one.only.player.settings.navigation.navigateToPlayerPreferences
 import one.only.player.settings.navigation.navigateToSubtitlePreferences
 import one.only.player.settings.navigation.navigateToThumbnailPreferencesScreen
+import one.only.player.settings.screens.about.AppUpdateViewModel
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
+    private var appliedAppScale = AppScale.DEFAULT
+
+    override fun attachBaseContext(newBase: Context) {
+        appliedAppScale = AppScale.quantize(newBase.readPersistedApplicationPreferences().appScale)
+        super.attachBaseContext(scaledAppContext(newBase, appliedAppScale))
+        Logger.info("AppScale", "MainActivity scale=$appliedAppScale densityDpi=${resources.configuration.densityDpi} fontScale=${resources.configuration.fontScale}")
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (appliedAppScale != AppScale.DEFAULT) recreate()
+    }
+
     @Inject
-    lateinit var synchronizer: MediaSynchronizer
+    lateinit var synchronizer: Lazy<MediaSynchronizer>
 
     @Inject
     lateinit var mediaService: MediaService
 
     private val viewModel: MainViewModel by viewModels()
+    private val appUpdateViewModel: AppUpdateViewModel by viewModels()
     private var pendingDebugPageRoute by mutableStateOf<DebugPageRoute?>(null)
     private var pendingDebugPlayerIntent by mutableStateOf<Intent?>(null)
 
@@ -144,8 +167,8 @@ class MainActivity : AppCompatActivity() {
         installSplashScreen().setOnExitAnimationListener { it.remove() }
         super.onCreate(savedInstanceState)
         applyPrivacyProtection(
-            shouldPreventScreenshots = viewModel.currentPreferences.shouldPreventScreenshots,
-            shouldHideInRecents = viewModel.currentPreferences.shouldHideInRecents,
+            shouldPreventScreenshots = persistedStartupPreferences.shouldPreventScreenshots,
+            shouldHideInRecents = persistedStartupPreferences.shouldHideInRecents,
         )
         mediaService.initialize(this@MainActivity)
         applySystemBars(
@@ -153,33 +176,46 @@ class MainActivity : AppCompatActivity() {
             shouldUseDarkTheme = bootstrapTheme.shouldUseDarkTheme,
         )
 
-        var uiState: MainActivityUiState by mutableStateOf(viewModel.uiState.value)
+        // 只投影根壳层依赖的外观与隐私字段，避免排序、播放进度等偏好写入触发根树重组。
+        var shellPreferences by mutableStateOf(persistedStartupPreferences.toMainShellPreferences())
+        var hasLoadedPreferences by mutableStateOf(false)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.uiState.collect { state ->
-                    uiState = state
-                }
+                viewModel.uiState
+                    .map { state ->
+                        when (state) {
+                            MainActivityUiState.Loading -> null
+                            is MainActivityUiState.Success -> state.preferences.toMainShellPreferences()
+                        }
+                    }
+                    .distinctUntilChanged()
+                    .collect { nextShellPreferences ->
+                        if (nextShellPreferences != null) {
+                            shellPreferences = nextShellPreferences
+                            hasLoadedPreferences = true
+                        }
+                    }
             }
         }
 
         consumeDebugIntent(intent)
 
         setContent {
-            val shouldUseDarkTheme = shouldUseDarkTheme(
-                uiState = uiState,
-                bootstrapThemeConfig = persistedStartupPreferences.themeConfig,
-            )
-            val shouldUseDynamicColor = shouldUseDynamicTheming(
-                uiState = uiState,
-                bootstrapShouldUseDynamicColors = persistedStartupPreferences.shouldUseDynamicColors,
-            )
+            val shouldUseDarkTheme = resolveBootstrapTheme(
+                themeConfig = shellPreferences.themeConfig,
+                isSystemDarkTheme = isSystemInDarkTheme(),
+            ).shouldUseDarkTheme
+            val shouldUseDynamicColor = shellPreferences.shouldUseDynamicColors
 
-            val preferences = (uiState as? MainActivityUiState.Success)?.preferences
-            val shouldPreventScreenshots = preferences?.shouldPreventScreenshots == true
-            val shouldHideInRecents = preferences?.shouldHideInRecents == true
-            val shouldBlurTopBar = preferences?.shouldBlurTopBar != false
-            LaunchedEffect(shouldPreventScreenshots, shouldHideInRecents) {
-                if (preferences == null) return@LaunchedEffect
+            LaunchedEffect(hasLoadedPreferences, shellPreferences.appScale) {
+                if (!hasLoadedPreferences) return@LaunchedEffect
+                if (AppScale.quantize(shellPreferences.appScale) != appliedAppScale) recreate()
+            }
+            val shouldPreventScreenshots = shellPreferences.shouldPreventScreenshots
+            val shouldHideInRecents = shellPreferences.shouldHideInRecents
+            val shouldBlurTopBar = shellPreferences.shouldBlurTopBar
+            LaunchedEffect(hasLoadedPreferences, shouldPreventScreenshots, shouldHideInRecents) {
+                if (!hasLoadedPreferences) return@LaunchedEffect
                 this@MainActivity.applyPrivacyProtection(
                     shouldPreventScreenshots = shouldPreventScreenshots,
                     shouldHideInRecents = shouldHideInRecents,
@@ -197,16 +233,29 @@ class MainActivity : AppCompatActivity() {
                 shouldUseDarkTheme = shouldUseDarkTheme,
                 shouldUseDynamicColor = shouldUseDynamicColor,
             ) {
-                CompositionLocalProvider(LocalTopBarBlur provides shouldBlurTopBar) {
+                CompositionLocalProvider(
+                    LocalAppIconStyle provides shellPreferences.appIconStyle,
+                    LocalTopBarBlur provides shouldBlurTopBar,
+                    LocalTopBarStyle provides shellPreferences.topBarStyle,
+                    LocalPopupMenuStyle provides shellPreferences.popupMenuStyle,
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MiuixTheme.colorScheme.surface,
                     ) {
                         MainAppContent(
-                            shouldUseFloatingNavigationBar = preferences?.shouldUseFloatingNavigationBar == true,
-                            shouldBlurFloatingNavigationBar = preferences?.shouldBlurFloatingNavigationBar != false,
-                            shouldShowCloudTab = preferences?.shouldShowCloudTab != false,
-                            onMediaAccessAvailable = synchronizer::startSync,
+                            navigationBarStyle = shellPreferences.navigationBarStyle,
+                            hyperOsBottomBarWidthPercent = shellPreferences.hyperOsBottomBarWidthPercent,
+                            hyperOsBottomBarHeightDp = shellPreferences.hyperOsBottomBarHeightDp,
+                            shouldBlurNavigationBar = shellPreferences.shouldBlurNavigationBar,
+                            shouldShowCloudTab = shellPreferences.shouldShowCloudTab,
+                            shouldEnablePredictiveBack = persistedStartupPreferences.shouldEnablePredictiveBack,
+                            onMediaAccessAvailable = { synchronizer.get().startSync() },
+                            onAllFilesAccessGranted = {
+                                lifecycleScope.launch {
+                                    synchronizer.get().refresh()
+                                }
+                            },
                         )
                     }
                 }
@@ -230,6 +279,7 @@ class MainActivity : AppCompatActivity() {
 
         // Provider 可能先于 Compose 导航树启动，先暂存到首帧后执行。
         pendingDebugPageRoute = DebugPageRoute.from(intent.getStringExtra(DEBUG_EXTRA_PAGE))
+        intent.action = null
     }
 
     private fun consumeDebugPlayerIntent(intent: Intent?) {
@@ -242,6 +292,7 @@ class MainActivity : AppCompatActivity() {
             replaceExtras(intent.extras)
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
+        intent.action = null
     }
 
     private fun navigateToDebugPage(
@@ -311,6 +362,10 @@ class MainActivity : AppCompatActivity() {
                 rootNavigationState.jumpTo(RootDestination.SETTINGS)
                 navController.navigateToSubtitlePreferences()
             }
+            DebugPageRoute.SETTINGS_MCP -> {
+                rootNavigationState.jumpTo(RootDestination.SETTINGS)
+                navController.navigateToMcpPreferences()
+            }
             DebugPageRoute.SETTINGS_GENERAL -> {
                 rootNavigationState.jumpTo(RootDestination.SETTINGS)
                 navController.navigateToGeneralPreferences()
@@ -333,61 +388,82 @@ class MainActivity : AppCompatActivity() {
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
     private fun MainAppContent(
-        shouldUseFloatingNavigationBar: Boolean,
-        shouldBlurFloatingNavigationBar: Boolean,
+        navigationBarStyle: NavigationBarStyle,
+        hyperOsBottomBarWidthPercent: Int,
+        hyperOsBottomBarHeightDp: Int,
+        shouldBlurNavigationBar: Boolean,
         shouldShowCloudTab: Boolean,
+        shouldEnablePredictiveBack: Boolean,
         onMediaAccessAvailable: () -> Unit,
+        onAllFilesAccessGranted: () -> Unit,
     ) {
-        val storagePermissionState = rememberRuntimePermissionState(permission = storagePermission)
+        var hasFinishedStoragePrompt by rememberSaveable { mutableStateOf(false) }
+        var hasRequestedStoragePermission by rememberSaveable { mutableStateOf(false) }
+        var hasDismissedAllFilesAccessDialog by rememberSaveable { mutableStateOf(false) }
+        val storagePermissionState = rememberRuntimePermissionState(
+            permission = storagePermission,
+            onPermissionResult = { hasFinishedStoragePrompt = true },
+        )
         var hasAllFilesAccess by remember {
             mutableStateOf(hasManageExternalStorageAccess())
         }
 
         LifecycleEventEffect(event = Lifecycle.Event.ON_START) {
+            if (storagePermissionState.isGranted || hasRequestedStoragePermission) {
+                hasFinishedStoragePrompt = true
+                return@LifecycleEventEffect
+            }
+            hasRequestedStoragePermission = true
             storagePermissionState.launchPermissionRequest()
         }
 
         LaunchedEffect(storagePermissionState.isGranted, hasAllFilesAccess) {
-            if (!storagePermissionState.isGranted || !hasAllFilesAccess) return@LaunchedEffect
+            if (!storagePermissionState.isGranted && !hasAllFilesAccess) return@LaunchedEffect
             onMediaAccessAvailable()
         }
 
         LifecycleEventEffect(event = Lifecycle.Event.ON_RESUME) {
-            if (!storagePermissionState.isGranted) return@LifecycleEventEffect
             val hasAccess = hasManageExternalStorageAccess()
+            val didGainAllFilesAccess = !hasAllFilesAccess && hasAccess
             hasAllFilesAccess = hasAccess
-            if (!hasAccess) return@LifecycleEventEffect
-            onMediaAccessAvailable()
+            if (storagePermissionState.isGranted || hasAccess) {
+                onMediaAccessAvailable()
+            }
+            if (didGainAllFilesAccess) {
+                onAllFilesAccessGranted()
+            }
         }
 
         val surfaceColor = MiuixTheme.colorScheme.surface
-        val shouldBlurNavigationBar = shouldBlurFloatingNavigationBar && isRuntimeShaderSupported()
+        val shouldUseTransparentNavigationBar = navigationBarStyle.canBlurBackground && shouldBlurNavigationBar && isRuntimeShaderSupported()
         NavigationBarColorEffect(
             activity = this@MainActivity,
-            color = if (shouldBlurNavigationBar) Color.Transparent else surfaceColor,
+            color = if (shouldUseTransparentNavigationBar) Color.Transparent else surfaceColor,
             shouldUseDarkIcons = surfaceColor.luminance() > 0.5f,
         )
 
-        if (storagePermissionState.isGranted && !hasAllFilesAccess) {
+        val shouldShowAllFilesAccessDialog = hasFinishedStoragePrompt &&
+            !hasAllFilesAccess &&
+            !hasDismissedAllFilesAccessDialog
+        AppDialogHost(dialog = Unit.takeIf { shouldShowAllFilesAccessDialog }) {
             AllFilesAccessDialog(
+                onDismissClick = { hasDismissedAllFilesAccessDialog = true },
                 onGrantClick = {
                     startActivity(createManageExternalStorageAccessIntent(this@MainActivity))
                 },
             )
-            return
         }
 
-        if (storagePermissionState.isGranted && hasAllFilesAccess) {
-            StartupUpdateDialog(viewModel = viewModel)
-        }
+        AppUpdateDialogHost(viewModel = appUpdateViewModel)
 
-        val mainNavController = rememberNavController()
+        val mainNavController = rememberMiuixNavController()
         val rootDestinations = rememberVisibleRootDestinations(shouldShowCloudTab = shouldShowCloudTab)
-        val rootNavigationState = rememberRootNavigationState(destinations = rootDestinations)
-        val bottomBarPadding = rememberRootBottomBarPadding(shouldUseFloatingNavigationBar)
-        val floatingBlurBackdrop = rememberRootBlurBackdrop(
-            shouldBlurNavigationBar = shouldBlurFloatingNavigationBar,
-        )
+        // 返回栈会保留页面内容，捕获 State 以便根页即时响应外观设置。
+        val rootNavigationState by rememberUpdatedState(rememberRootNavigationState(destinations = rootDestinations))
+        val rootNavigationBarStyle by rememberUpdatedState(navigationBarStyle)
+        val rootHyperOsWidthPercent by rememberUpdatedState(hyperOsBottomBarWidthPercent)
+        val rootHyperOsHeightDp by rememberUpdatedState(hyperOsBottomBarHeightDp)
+        val shouldBlurRootNavigationBar by rememberUpdatedState(shouldBlurNavigationBar)
         LaunchedEffect(mainNavController, rootNavigationState, pendingDebugPageRoute) {
             val pageRoute = pendingDebugPageRoute ?: return@LaunchedEffect
             navigateToDebugPage(
@@ -411,85 +487,53 @@ class MainActivity : AppCompatActivity() {
                 },
             color = MiuixTheme.colorScheme.surface,
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalRootBottomBarPadding provides bottomBarPadding) {
-                    NavHost(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (floatingBlurBackdrop != null) Modifier.layerBackdrop(floatingBlurBackdrop) else Modifier),
-                        navController = mainNavController,
-                        startDestination = RootPagerRoute,
-                        enterTransition = { pageEnterTransition() },
-                        exitTransition = { pageExitTransition() },
-                        popEnterTransition = { pagePopEnterTransition() },
-                        popExitTransition = { pagePopExitTransition() },
-                        predictivePopEnterTransition = { swipeEdge ->
-                            pagePredictivePopEnterTransition(swipeEdge)
-                        },
-                        predictivePopExitTransition = { swipeEdge ->
-                            pagePredictivePopExitTransition(swipeEdge)
-                        },
-                    ) {
-                        composable<RootPagerRoute> {
-                            RootScaffold(
-                                rootNavigationState = rootNavigationState,
-                                shouldUseFloatingNavigationBar = shouldUseFloatingNavigationBar,
-                                shouldBlurFloatingNavigationBar = shouldBlurFloatingNavigationBar,
-                                shouldShowBottomBar = false,
-                            ) { destination ->
-                                when (destination) {
-                                    RootDestination.HOME -> MediaRootPage(
-                                        context = this@MainActivity,
-                                        navController = mainNavController,
-                                        onRootSelected = { target ->
-                                            mainNavController.popBackStack(RootPagerRoute, inclusive = false)
-                                            rootNavigationState.animateTo(target)
-                                        },
-                                    )
-                                    RootDestination.CLOUD -> CloudRootPage(navController = mainNavController)
-                                    RootDestination.FAVORITES -> FavoritesRootPage(
-                                        context = this@MainActivity,
-                                        navController = mainNavController,
-                                    )
-                                    RootDestination.SETTINGS -> SettingsRootPage(navController = mainNavController)
-                                }
-                            }
+            MiuixNavHost(
+                modifier = Modifier.fillMaxSize(),
+                navController = mainNavController,
+                startDestination = RootPagerRoute,
+                shouldEnablePredictiveBack = shouldEnablePredictiveBack,
+            ) {
+                miuixComposable<RootPagerRoute> {
+                    RootScaffold(
+                        rootNavigationState = rootNavigationState,
+                        navigationBarStyle = rootNavigationBarStyle,
+                        shouldBlurNavigationBar = shouldBlurRootNavigationBar,
+                        hyperOsBottomBarWidthPercent = rootHyperOsWidthPercent,
+                        hyperOsBottomBarHeightDp = rootHyperOsHeightDp,
+                    ) { destination ->
+                        when (destination) {
+                            RootDestination.HOME -> MediaRootPage(
+                                context = this@MainActivity,
+                                navController = mainNavController,
+                                onRootSelected = { target ->
+                                    mainNavController.popBackStack(RootPagerRoute, inclusive = false)
+                                    rootNavigationState.animateTo(target)
+                                },
+                            )
+                            RootDestination.CLOUD -> CloudRootPage(navController = mainNavController)
+                            RootDestination.FAVORITES -> FavoritesRootPage(
+                                context = this@MainActivity,
+                                navController = mainNavController,
+                            )
+                            RootDestination.SETTINGS -> SettingsRootPage(navController = mainNavController)
                         }
-                        mediaDetailNavGraph(
-                            context = this@MainActivity,
-                            navController = mainNavController,
-                            onRootSelected = { destination ->
-                                rootNavigationState.jumpTo(destination)
-                                mainNavController.popBackStack(RootPagerRoute, inclusive = false)
-                            },
-                        )
-                        cloudDetailNavGraph(
-                            context = this@MainActivity,
-                            navController = mainNavController,
-                        )
-                        settingsDetailNavGraph(navController = mainNavController)
                     }
                 }
-                RootBottomBar(
-                    currentRoot = rootNavigationState.selectedDestination,
-                    destinations = rootDestinations,
-                    shouldUseFloatingNavigationBar = shouldUseFloatingNavigationBar,
-                    floatingBlurBackdrop = floatingBlurBackdrop,
-                    onTabSelected = { destination ->
-                        if (destination != rootNavigationState.selectedDestination) {
-                            if (mainNavController.currentDestination?.hasRoute(
-                                    route = RootPagerRoute::class.qualifiedName!!,
-                                    arguments = null,
-                                ) == true
-                            ) {
-                                rootNavigationState.animateTo(destination)
-                            } else {
-                                rootNavigationState.jumpTo(destination)
-                                mainNavController.popBackStack(RootPagerRoute, inclusive = false)
-                            }
-                        }
+                mediaDetailNavGraph(
+                    context = this@MainActivity,
+                    navController = mainNavController,
+                    onRootSelected = { destination ->
+                        rootNavigationState.jumpTo(destination)
+                        mainNavController.popBackStack(RootPagerRoute, inclusive = false)
                     },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+                cloudDetailNavGraph(
+                    context = this@MainActivity,
+                    navController = mainNavController,
+                )
+                settingsDetailNavGraph(
+                    navController = mainNavController,
+                    appUpdateViewModel = appUpdateViewModel,
                 )
             }
         }
@@ -517,6 +561,41 @@ class MainActivity : AppCompatActivity() {
 
 internal data class BootstrapThemeResolution(
     val shouldUseDarkTheme: Boolean,
+)
+
+@Immutable
+private data class MainShellPreferences(
+    val themeConfig: ThemeConfig,
+    val shouldUseDynamicColors: Boolean,
+    val appIconStyle: AppIconStyle,
+    val appScale: Float,
+    val shouldPreventScreenshots: Boolean,
+    val shouldHideInRecents: Boolean,
+    val shouldBlurTopBar: Boolean,
+    val topBarStyle: TopBarStyle,
+    val navigationBarStyle: NavigationBarStyle,
+    val popupMenuStyle: PopupMenuStyle,
+    val hyperOsBottomBarWidthPercent: Int,
+    val hyperOsBottomBarHeightDp: Int,
+    val shouldBlurNavigationBar: Boolean,
+    val shouldShowCloudTab: Boolean,
+)
+
+private fun ApplicationPreferences.toMainShellPreferences(): MainShellPreferences = MainShellPreferences(
+    themeConfig = themeConfig,
+    shouldUseDynamicColors = shouldUseDynamicColors,
+    appIconStyle = appIconStyle,
+    appScale = appScale,
+    shouldPreventScreenshots = shouldPreventScreenshots,
+    shouldHideInRecents = shouldHideInRecents,
+    shouldBlurTopBar = shouldBlurTopBar,
+    topBarStyle = topBarStyle,
+    navigationBarStyle = navigationBarStyle,
+    popupMenuStyle = popupMenuStyle,
+    hyperOsBottomBarWidthPercent = hyperOsBottomBarWidthPercent,
+    hyperOsBottomBarHeightDp = hyperOsBottomBarHeightDp,
+    shouldBlurNavigationBar = shouldBlurNavigationBar,
+    shouldShowCloudTab = shouldShowCloudTab,
 )
 
 internal fun resolveBootstrapTheme(
@@ -563,16 +642,24 @@ fun shouldUseDynamicTheming(
 
 @Composable
 private fun AllFilesAccessDialog(
+    onDismissClick: () -> Unit,
     onGrantClick: () -> Unit,
 ) {
     AppDialog(
-        onDismissRequest = {},
+        onDismissRequest = onDismissClick,
         title = stringResource(UiR.string.all_files_access_title),
         content = { Text(text = stringResource(UiR.string.all_files_access_required_desc)) },
+        dismissButton = {
+            TextButton(
+                modifier = Modifier.testTag("btn_all_files_access_cancel"),
+                text = stringResource(UiR.string.cancel),
+                onClick = onDismissClick,
+            )
+        },
         confirmButton = {
             TextButton(
                 modifier = Modifier.testTag("btn_all_files_access_grant"),
-                text = stringResource(UiR.string.grant_permission),
+                text = stringResource(UiR.string.open_settings),
                 colors = ButtonDefaults.textButtonColorsPrimary(),
                 onClick = onGrantClick,
             )
@@ -581,12 +668,12 @@ private fun AllFilesAccessDialog(
 }
 
 @Composable
-private fun StartupUpdateDialog(viewModel: MainViewModel) {
-    val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
-    val info = updateInfo ?: return
-
-    AppUpdateDialog(
-        info = info,
-        onDismissRequest = viewModel::dismissUpdate,
-    )
+private fun AppUpdateDialogHost(viewModel: AppUpdateViewModel) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    AppDialogHost(dialog = uiState.updateDialogInfo) { info ->
+        AppUpdateDialog(
+            info = info,
+            onDismissRequest = viewModel::dismissUpdate,
+        )
+    }
 }

@@ -11,11 +11,18 @@ data class ApplicationPreferences(
     val sortOrder: Sort.Order = Sort.Order.ASCENDING,
     val themeConfig: ThemeConfig = ThemeConfig.SYSTEM,
     val shouldUseDynamicColors: Boolean = true,
+    val appIconStyle: AppIconStyle = AppIconStyle.SOLAR_LINE_DUOTONE,
     val shouldNavigateHomeOnTitleLongPress: Boolean = false,
-    val shouldUseFloatingNavigationBar: Boolean = false,
-    val shouldBlurFloatingNavigationBar: Boolean = true,
+    val topBarStyle: TopBarStyle = TopBarStyle.STANDARD,
+    val navigationBarStyle: NavigationBarStyle = NavigationBarStyle.STANDARD,
+    val popupMenuStyle: PopupMenuStyle = PopupMenuStyle.STANDARD,
+    val hyperOsBottomBarWidthPercent: Int = HyperOsBottomBarDefaults.DEFAULT_WIDTH_PERCENT,
+    val hyperOsBottomBarHeightDp: Int = HyperOsBottomBarDefaults.DEFAULT_HEIGHT_DP,
+    @SerialName("shouldBlurFloatingNavigationBar")
+    val shouldBlurNavigationBar: Boolean = true,
     val shouldBlurTopBar: Boolean = true,
     val shouldEnablePredictiveBack: Boolean = false,
+    val appScale: Float = AppScale.DEFAULT,
     val shouldPreventScreenshots: Boolean = false,
     val shouldHideInRecents: Boolean = false,
     val shouldShowCloudTab: Boolean = true,
@@ -37,6 +44,7 @@ data class ApplicationPreferences(
     @SerialName("directoryLayouts")
     val directoryQuickSettings: Map<StoragePath, MediaQuickSettingsOverrides> = emptyMap(),
     val cloudQuickSettingsByServerId: Map<String, CloudQuickSettings> = emptyMap(),
+    val mcpPreferences: McpPreferences = McpPreferences(),
 
     // 字段显示
     val shouldShowDurationField: Boolean = true,
@@ -135,7 +143,7 @@ data class CloudQuickSettings(
     )
 
     companion object {
-        val SUPPORTED_SORT_OPTIONS = listOf(Sort.By.TITLE, Sort.By.SIZE, Sort.By.PATH)
+        val SUPPORTED_SORT_OPTIONS = listOf(Sort.By.TITLE, Sort.By.DATE, Sort.By.SIZE, Sort.By.PATH)
     }
 }
 

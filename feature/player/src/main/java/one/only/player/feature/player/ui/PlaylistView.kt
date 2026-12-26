@@ -48,6 +48,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import one.only.player.core.common.Utils
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.feature.player.extensions.videoHeight
 import one.only.player.feature.player.extensions.videoWidth
@@ -95,7 +96,12 @@ fun PlaylistContent(
     val tokens = rememberPlayerPanelTokens()
     val playlistState = rememberPlaylistState(player)
     val playlistEntries = playlistState.playlist.toPlaylistEntries()
-    val lazyListState = rememberLazyListState()
+    val initialScrollIndex = playlistState.currentMediaItemIndex
+        .takeIf { it in playlistEntries.indices }
+        ?: 0
+    val lazyListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+    )
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
         playlistState.moveItem(from.index, to.index)
         hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
@@ -104,7 +110,9 @@ fun PlaylistContent(
     LaunchedEffect(isVisible) {
         if (isVisible && playlistState.playlist.isNotEmpty()) {
             val currentIndex = playlistState.currentMediaItemIndex
-            if (currentIndex in playlistState.playlist.indices) {
+            if (currentIndex in playlistState.playlist.indices &&
+                lazyListState.firstVisibleItemIndex != currentIndex
+            ) {
                 lazyListState.scrollToItem(currentIndex)
             }
         }
@@ -113,33 +121,39 @@ fun PlaylistContent(
     if (playlistEntries.isEmpty()) {
         EmptyPlaylistView()
     } else {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("playlist_list"),
-            state = lazyListState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(tokens.itemSpacing),
-        ) {
-            itemsIndexed(
-                items = playlistEntries,
-                key = { _, item -> item.key },
-            ) { index, entry ->
-                ReorderableItem(
-                    state = reorderableLazyListState,
-                    key = entry.key,
-                ) {
-                    val isCurrentItem = index == playlistState.currentMediaItemIndex
-                    PlaylistItemView(
-                        mediaItem = entry.mediaItem,
-                        itemIndex = index,
-                        isCurrentItem = isCurrentItem,
-                        canDelete = playlistEntries.size > 1,
-                        onClick = { playlistState.seekToItem(index) },
-                        onDelete = { playlistState.removeItem(index) },
-                    )
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("playlist_list"),
+                state = lazyListState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(tokens.itemSpacing),
+            ) {
+                itemsIndexed(
+                    items = playlistEntries,
+                    key = { _, item -> item.key },
+                ) { index, entry ->
+                    ReorderableItem(
+                        state = reorderableLazyListState,
+                        key = entry.key,
+                    ) {
+                        val isCurrentItem = index == playlistState.currentMediaItemIndex
+                        PlaylistItemView(
+                            mediaItem = entry.mediaItem,
+                            itemIndex = index,
+                            isCurrentItem = isCurrentItem,
+                            canDelete = playlistEntries.size > 1,
+                            onClick = { playlistState.seekToItem(index) },
+                            onDelete = { playlistState.removeItem(index) },
+                        )
+                    }
                 }
             }
+            AppVerticalScrollbar(
+                state = lazyListState,
+                contentPadding = PaddingValues(vertical = 8.dp),
+            )
         }
     }
 }
@@ -272,11 +286,17 @@ private fun ThumbnailView(
                 .fillMaxSize(0.5f),
         )
 
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(mediaItem.mediaMetadata.artworkData ?: mediaItem.mediaMetadata.artworkUri)
+        val thumbnailData = mediaItem.mediaMetadata.artworkData
+            ?: mediaItem.localConfiguration?.uri
+            ?: mediaItem.mediaMetadata.artworkUri
+        val thumbnailRequest = remember(context, mediaItem.mediaId, thumbnailData) {
+            ImageRequest.Builder(context)
+                .data(thumbnailData)
                 .crossfade(true)
-                .build(),
+                .build()
+        }
+        AsyncImage(
+            model = thumbnailRequest,
             contentDescription = null,
             alignment = Alignment.Center,
             contentScale = ContentScale.Crop,

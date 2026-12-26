@@ -8,7 +8,8 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "media_state",
     indices = [
-        Index(value = ["uri"], unique = true),
+        Index(value = ["last_played_time"]),
+        Index(value = ["is_in_recycle_bin"]),
     ],
 )
 data class MediumStateEntity(
@@ -19,8 +20,8 @@ data class MediumStateEntity(
     val playbackPosition: Long = 0,
     @ColumnInfo(name = "audio_track_index")
     val audioTrackIndex: Int? = null,
-    @ColumnInfo(name = "subtitle_track_index")
-    val subtitleTrackIndex: Int? = null,
+    @ColumnInfo(name = "subtitle_track_key")
+    val subtitleTrackKey: String? = null,
     @ColumnInfo(name = "playback_speed")
     val playbackSpeed: Float? = null,
     @ColumnInfo(name = "last_played_time")

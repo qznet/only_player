@@ -3,9 +3,9 @@ package one.only.player.feature.videopicker.screens.favorites
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,8 +41,10 @@ import one.only.player.core.model.FavoriteTargetType
 import one.only.player.core.model.Video
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppDialog
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CancelButton
 import one.only.player.core.ui.components.CardItemGap
 import one.only.player.core.ui.components.PageContentTopPadding
@@ -52,19 +54,23 @@ import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.subtractBottomPadding
 import one.only.player.core.ui.extensions.withBottomFallback
+import one.only.player.core.ui.navigation.MiuixBackHandler
+import one.only.player.feature.videopicker.composables.FolderName
 import one.only.player.feature.videopicker.composables.FolderThumbnail
 import one.only.player.feature.videopicker.composables.LibraryEntryItem
 import one.only.player.feature.videopicker.composables.LibraryIconThumb
 import one.only.player.feature.videopicker.composables.MediaItemContentPadding
+import one.only.player.feature.videopicker.composables.MediaMessageActionButton
 import one.only.player.feature.videopicker.composables.MediaMessageState
 import one.only.player.feature.videopicker.composables.MenuAction
+import one.only.player.feature.videopicker.composables.RemoteServerConnectingDialog
+import one.only.player.feature.videopicker.composables.VideoName
 import one.only.player.feature.videopicker.composables.VideoThumbnail
-import one.only.player.feature.videopicker.composables.libraryListThumbWidth
 import one.only.player.feature.videopicker.composables.metaParts
+import one.only.player.feature.videopicker.composables.rememberIdleVisibleItemKeys
 import one.only.player.feature.videopicker.composables.rememberStorageRootLabels
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -103,7 +109,12 @@ fun FavoritesRoute(
 
     LaunchedEffect(uiState.message) {
         val message = uiState.message ?: return@LaunchedEffect
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        val messageText = when (message) {
+            is FavoriteMessage.Text -> message.text
+            FavoriteMessage.ServerRemoved -> context.getString(R.string.remote_server_removed)
+            is FavoriteMessage.ServerUnreachable -> context.getString(R.string.remote_server_unreachable, message.serverName)
+        }
+        Toast.makeText(context, messageText, Toast.LENGTH_SHORT).show()
         viewModel.onEvent(FavoritesUiEvent.ConsumeMessage)
     }
 
@@ -126,6 +137,7 @@ internal fun FavoritesScreen(
     var isSearchActive by rememberSaveable { mutableStateOf(uiState.searchQuery.isNotEmpty()) }
     val title = uiState.currentTitle ?: stringResource(R.string.favorites)
     val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
 
     LaunchedEffect(uiState.searchQuery) {
         if (uiState.searchQuery.isNotEmpty()) {
@@ -133,7 +145,7 @@ internal fun FavoritesScreen(
         }
     }
 
-    BackHandler(enabled = uiState.currentParentId != null) {
+    MiuixBackHandler(enabled = uiState.currentParentId != null) {
         onEvent(FavoritesUiEvent.NavigateParent)
     }
 
@@ -149,6 +161,7 @@ internal fun FavoritesScreen(
                         placeholder = stringResource(R.string.search_favorites),
                         searchFieldTestTag = "input_favorites_search",
                         clearButtonTestTag = "btn_favorites_search_clear",
+                        isActive = isSearchActive,
                         onQueryChange = { onEvent(FavoritesUiEvent.UpdateSearchQuery(it)) },
                         onClose = {
                             isSearchActive = false
@@ -211,31 +224,44 @@ internal fun FavoritesScreen(
         ) {
             if (uiState.visibleItems.isEmpty()) {
                 EmptyFavoritesContent(
+                    isSearching = uiState.searchQuery.isNotBlank(),
                     contentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp).withBottomFallback(),
+                    onAddFolderClick = { shouldShowAddFolderDialog = true },
                 )
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    contentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp)
-                        .withBottomFallback()
-                        .subtractBottomPadding(MediaItemContentPadding),
-                    verticalArrangement = Arrangement.spacedBy(CardItemGap),
-                ) {
-                    itemsIndexed(
-                        uiState.visibleItems,
-                        key = { _, item -> item.id },
-                    ) { _, item ->
-                        FavoriteListItem(
-                            item = item,
-                            allItems = uiState.allItems,
-                            preferences = uiState.preferences,
-                            onClick = { onEvent(FavoritesUiEvent.OpenItem(item)) },
-                            onMoveClick = { movingItem = item },
-                            onDeleteClick = { deletingItem = item },
-                        )
+                val idleVisibleKeys by rememberIdleVisibleItemKeys(listState)
+                val storageRootLabels = rememberStorageRootLabels()
+                val listContentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp).withBottomFallback()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        contentPadding = listContentPadding.subtractBottomPadding(MediaItemContentPadding),
+                        verticalArrangement = Arrangement.spacedBy(CardItemGap),
+                    ) {
+                        itemsIndexed(
+                            uiState.visibleItems,
+                            key = { _, item -> item.id },
+                            contentType = { _, item -> item.targetType },
+                        ) { _, item ->
+                            FavoriteListItem(
+                                item = item,
+                                shouldScrollFolderName = item.id in idleVisibleKeys,
+                                folderCounts = uiState.childCountsByParentId[item.id],
+                                storageRootLabels = storageRootLabels,
+                                preferences = uiState.preferences,
+                                onClick = { onEvent(FavoritesUiEvent.OpenItem(item)) },
+                                onMoveClick = { movingItem = item },
+                                onDeleteClick = { deletingItem = item },
+                            )
+                        }
                     }
+                    AppVerticalScrollbar(
+                        state = listState,
+                        contentPadding = listContentPadding,
+                    )
                 }
             }
         }
@@ -273,30 +299,72 @@ internal fun FavoritesScreen(
             },
         )
     }
+
+    uiState.connectingServerLabel?.let { serverLabel ->
+        RemoteServerConnectingDialog(
+            serverLabel = serverLabel.takeIf { it.isNotBlank() },
+            onCancel = { onEvent(FavoritesUiEvent.CancelConnecting) },
+        )
+    }
 }
 
 @Composable
-private fun EmptyFavoritesContent(contentPadding: PaddingValues) {
+private fun EmptyFavoritesContent(
+    isSearching: Boolean,
+    contentPadding: PaddingValues,
+    onAddFolderClick: () -> Unit,
+) {
+    if (isSearching) {
+        MediaMessageState(
+            icon = AppIcons.Search,
+            title = stringResource(R.string.no_results_found),
+            contentPadding = contentPadding,
+        )
+        return
+    }
     MediaMessageState(
         icon = AppIcons.FavoritesLine,
         title = stringResource(R.string.no_favorites),
+        message = stringResource(R.string.empty_favorites_hint),
         contentPadding = contentPadding,
+        action = {
+            MediaMessageActionButton(
+                text = stringResource(R.string.add_favorite_folder),
+                icon = AppIcons.Add,
+                onClick = onAddFolderClick,
+                testTag = "btn_favorites_empty_add_folder",
+            )
+        },
     )
 }
 
 @Composable
 private fun FavoriteListItem(
     item: FavoriteItem,
-    allItems: List<FavoriteItem>,
+    shouldScrollFolderName: Boolean,
+    folderCounts: FavoriteFolderCounts?,
+    storageRootLabels: Map<one.only.player.core.model.StoragePath, String>,
     preferences: ApplicationPreferences,
     onClick: () -> Unit,
     onMoveClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
-    val chips = item.libraryChips(allItems, preferences)
+    val chips = item.libraryChips(folderCounts, storageRootLabels, preferences)
 
     LibraryEntryItem(
-        title = item.displayTitle(preferences.shouldShowExtensionField),
+        title = {
+            val title = item.displayTitle(preferences.shouldShowExtensionField, storageRootLabels)
+            when (item.targetType) {
+                FavoriteTargetType.LOCAL_VIDEO,
+                FavoriteTargetType.REMOTE_FILE,
+                -> VideoName(text = title)
+                FavoriteTargetType.LOCAL_FOLDER,
+                FavoriteTargetType.FAVORITE_FOLDER,
+                FavoriteTargetType.REMOTE_DIRECTORY,
+                FavoriteTargetType.REMOTE_SERVER_ROOT,
+                -> FolderName(text = title, shouldScroll = shouldScrollFolderName)
+            }
+        },
         chips = chips,
         testTag = "favorite_item_${item.id}",
         onClick = onClick,
@@ -347,14 +415,13 @@ private fun FavoriteLeading(
                         shouldShowPlayedProgress = false,
                     )
                 },
-                modifier = Modifier.width(libraryListThumbWidth()),
             )
         }
         FavoriteTargetType.LOCAL_FOLDER,
         FavoriteTargetType.FAVORITE_FOLDER,
+        FavoriteTargetType.REMOTE_DIRECTORY,
         -> FolderThumbnail()
         FavoriteTargetType.REMOTE_FILE,
-        FavoriteTargetType.REMOTE_DIRECTORY,
         FavoriteTargetType.REMOTE_SERVER_ROOT,
         -> LibraryIconThumb(icon = AppIcons.Cloud)
     }
@@ -462,35 +529,35 @@ private fun DeleteFavoriteDialog(
 }
 
 @Composable
-private fun FavoriteItem.displayTitle(shouldShowExtension: Boolean): String {
-    val storageRootLabels = rememberStorageRootLabels()
-    return when (targetType) {
-        FavoriteTargetType.LOCAL_VIDEO -> video?.let { current ->
-            if (shouldShowExtension) current.nameWithExtension else current.displayName
-        } ?: title.substringBeforeLast('.')
-        FavoriteTargetType.LOCAL_FOLDER -> {
-            val storageRootLabel = remember(localPath, storageRootLabels) {
-                localPath?.let(storageRootLabels::storageRootLabelOf)
-            }
-            storageRootLabel ?: title
+private fun FavoriteItem.displayTitle(
+    shouldShowExtension: Boolean,
+    storageRootLabels: Map<one.only.player.core.model.StoragePath, String>,
+): String = when (targetType) {
+    FavoriteTargetType.LOCAL_VIDEO -> video?.let { current ->
+        if (shouldShowExtension) current.nameWithExtension else current.displayName
+    } ?: title.substringBeforeLast('.')
+    FavoriteTargetType.LOCAL_FOLDER -> {
+        val storageRootLabel = remember(localPath, storageRootLabels) {
+            localPath?.let(storageRootLabels::storageRootLabelOf)
         }
-        FavoriteTargetType.FAVORITE_FOLDER,
-        FavoriteTargetType.REMOTE_FILE,
-        FavoriteTargetType.REMOTE_DIRECTORY,
-        FavoriteTargetType.REMOTE_SERVER_ROOT,
-        -> title
+        storageRootLabel ?: title
     }
+    FavoriteTargetType.FAVORITE_FOLDER,
+    FavoriteTargetType.REMOTE_FILE,
+    FavoriteTargetType.REMOTE_DIRECTORY,
+    FavoriteTargetType.REMOTE_SERVER_ROOT,
+    -> title
 }
 
 @Composable
 private fun FavoriteItem.libraryChips(
-    allItems: List<FavoriteItem>,
+    folderCounts: FavoriteFolderCounts?,
+    storageRootLabels: Map<one.only.player.core.model.StoragePath, String>,
     preferences: ApplicationPreferences,
 ): List<String> {
     if (targetType == FavoriteTargetType.FAVORITE_FOLDER) {
-        val children = allItems.filter { child -> child.parentId == id }
-        val videoCount = children.count { child -> child.isVideoFavorite() }
-        val folderCount = children.count { child -> child.isFolderFavorite() }
+        val videoCount = folderCounts?.videoCount ?: 0
+        val folderCount = folderCounts?.folderCount ?: 0
         return buildList {
             if (videoCount > 0) {
                 add(
@@ -511,41 +578,27 @@ private fun FavoriteItem.libraryChips(
 
     return buildList {
         addAll(video?.metaParts(preferences).orEmpty())
-        locationLabel()?.let(::add)
+        locationLabel(storageRootLabels)?.let(::add)
     }
 }
-
-private fun FavoriteItem.isVideoFavorite(): Boolean = when (targetType) {
-    FavoriteTargetType.LOCAL_VIDEO,
-    FavoriteTargetType.REMOTE_FILE,
-    -> true
-    FavoriteTargetType.FAVORITE_FOLDER,
-    FavoriteTargetType.LOCAL_FOLDER,
-    FavoriteTargetType.REMOTE_DIRECTORY,
-    FavoriteTargetType.REMOTE_SERVER_ROOT,
-    -> false
-}
-
-private fun FavoriteItem.isFolderFavorite(): Boolean = !isVideoFavorite()
 
 @Composable
-private fun FavoriteItem.locationLabel(): String? {
-    val storageRootLabels = rememberStorageRootLabels()
-    return when (targetType) {
-        FavoriteTargetType.FAVORITE_FOLDER,
-        FavoriteTargetType.LOCAL_VIDEO,
-        -> null
-        FavoriteTargetType.LOCAL_FOLDER -> remember(localPath, storageRootLabels) {
-            localPath
-                ?.takeUnless(storageRootLabels::isStorageRoot)
-                ?.let { path -> File(path).parentFile }
-                ?.let { parent -> storageRootLabels.storageRootLabelOf(parent.path) ?: parent.name }
-        }
-        FavoriteTargetType.REMOTE_FILE,
-        FavoriteTargetType.REMOTE_DIRECTORY,
-        FavoriteTargetType.REMOTE_SERVER_ROOT,
-        -> remoteServerName?.takeIf { it.isNotBlank() }
+private fun FavoriteItem.locationLabel(
+    storageRootLabels: Map<one.only.player.core.model.StoragePath, String>,
+): String? = when (targetType) {
+    FavoriteTargetType.FAVORITE_FOLDER,
+    FavoriteTargetType.LOCAL_VIDEO,
+    -> null
+    FavoriteTargetType.LOCAL_FOLDER -> remember(localPath, storageRootLabels) {
+        localPath
+            ?.takeUnless(storageRootLabels::isStorageRoot)
+            ?.let { path -> File(path).parentFile }
+            ?.let { parent -> storageRootLabels.storageRootLabelOf(parent.path) ?: parent.name }
     }
+    FavoriteTargetType.REMOTE_FILE,
+    FavoriteTargetType.REMOTE_DIRECTORY,
+    FavoriteTargetType.REMOTE_SERVER_ROOT,
+    -> remoteServerName?.takeIf { it.isNotBlank() }
 }
 
 private fun FavoriteItem.descendantIds(allItems: List<FavoriteItem>): Set<Long> {

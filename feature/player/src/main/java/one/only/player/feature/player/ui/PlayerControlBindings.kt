@@ -3,6 +3,7 @@ package one.only.player.feature.player.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import one.only.player.core.model.PlayerControl
+import one.only.player.core.ui.components.SubtitleSettingsPage
 import one.only.player.core.ui.extensions.icon
 import one.only.player.core.ui.extensions.id
 import one.only.player.core.ui.extensions.label
@@ -25,6 +26,8 @@ internal data class PlayerControlBinding(
     // isAvailable 为 false 时整个控件不渲染；isEnabled 为 false 时渲染但不可点
     val isAvailable: Boolean = true,
     val isEnabled: Boolean = true,
+    val isHighlighted: Boolean = false,
+    val hasStatusDot: Boolean = false,
 )
 
 @Composable
@@ -32,12 +35,17 @@ internal fun playerControlBindings(
     isPipSupported: Boolean,
     isTakingScreenshot: Boolean,
     hasChapters: Boolean,
+    isCastingActive: Boolean = false,
+    isCastConnecting: Boolean = false,
+    isAbLoopActive: Boolean = false,
     onRotate: () -> Unit,
     onPictureInPicture: () -> Unit,
     onScreenshot: () -> Unit,
     onPlayInBackground: () -> Unit,
     onToggleControlsLock: () -> Unit,
+    onToggleAbLoop: () -> Unit,
 ): Map<PlayerControl, PlayerControlBinding> {
+    val isLocalRenderControlEnabled = !isCastingActive
     val bindings = listOf(
         binding(
             control = PlayerControl.ROTATE,
@@ -50,18 +58,27 @@ internal fun playerControlBindings(
         binding(
             control = PlayerControl.PLAYBACK_SPEED,
             action = PlayerControlAction.OpenPanel(MenuRoute.PlaybackSpeed),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.SUBTITLE,
             action = PlayerControlAction.OpenPanel(MenuRoute.Subtitle),
+            isEnabled = isLocalRenderControlEnabled,
+        ),
+        binding(
+            control = PlayerControl.SUBTITLE_STYLE,
+            action = PlayerControlAction.OpenPanel(MenuRoute.SubtitlePreferences(SubtitleSettingsPage.STYLE)),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.AUDIO,
             action = PlayerControlAction.OpenPanel(MenuRoute.Audio),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.AUDIO_EQUALIZER,
             action = PlayerControlAction.OpenPanel(MenuRoute.AudioEqualizer),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.CHAPTERS,
@@ -71,10 +88,12 @@ internal fun playerControlBindings(
         binding(
             control = PlayerControl.SCALE,
             action = PlayerControlAction.OpenPanel(MenuRoute.VideoContentScale),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.DECODER,
             action = PlayerControlAction.OpenPanel(MenuRoute.Decoder),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.VIDEO_INFO,
@@ -83,6 +102,7 @@ internal fun playerControlBindings(
         binding(
             control = PlayerControl.VIDEO_FILTERS,
             action = PlayerControlAction.OpenPanel(MenuRoute.VideoFilters),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.SLEEP_TIMER,
@@ -103,20 +123,23 @@ internal fun playerControlBindings(
         binding(
             control = PlayerControl.AMBIENCE_MODE,
             action = PlayerControlAction.OpenPanel(MenuRoute.AmbienceMode),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.MIRROR_VIDEO,
             action = PlayerControlAction.OpenPanel(MenuRoute.MirrorVideo),
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.PIP,
             action = PlayerControlAction.Execute(onPictureInPicture),
             isAvailable = isPipSupported,
+            isEnabled = isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.SCREENSHOT,
             action = PlayerControlAction.Execute(onScreenshot),
-            isEnabled = !isTakingScreenshot,
+            isEnabled = !isTakingScreenshot && isLocalRenderControlEnabled,
         ),
         binding(
             control = PlayerControl.BACKGROUND_PLAY,
@@ -127,8 +150,21 @@ internal fun playerControlBindings(
             action = PlayerControlAction.OpenPanel(MenuRoute.LoopMode),
         ),
         binding(
+            control = PlayerControl.AB_LOOP,
+            action = PlayerControlAction.Execute(onToggleAbLoop),
+            isEnabled = isLocalRenderControlEnabled,
+            isHighlighted = isAbLoopActive,
+            hasStatusDot = isAbLoopActive,
+        ),
+        binding(
             control = PlayerControl.SHUFFLE,
             action = PlayerControlAction.OpenPanel(MenuRoute.ShuffleMode),
+        ),
+        binding(
+            control = PlayerControl.CAST,
+            action = PlayerControlAction.OpenPanel(MenuRoute.Cast),
+            isHighlighted = isCastingActive || isCastConnecting,
+            hasStatusDot = isCastingActive,
         ),
     )
     return bindings.associateBy(PlayerControlBinding::control)
@@ -149,6 +185,8 @@ private fun binding(
     action: PlayerControlAction,
     isAvailable: Boolean = true,
     isEnabled: Boolean = true,
+    isHighlighted: Boolean = false,
+    hasStatusDot: Boolean = false,
 ): PlayerControlBinding = PlayerControlBinding(
     control = control,
     icon = control.icon(),
@@ -158,4 +196,6 @@ private fun binding(
     action = action,
     isAvailable = isAvailable,
     isEnabled = isEnabled,
+    isHighlighted = isHighlighted,
+    hasStatusDot = hasStatusDot,
 )

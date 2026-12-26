@@ -37,6 +37,7 @@ import one.only.player.core.model.RemoteServer
 import one.only.player.core.model.ServerProtocol
 import one.only.player.core.model.Video
 import one.only.player.core.model.resolveQuickSettings
+import one.only.player.core.model.sortedForCloud
 
 @HiltViewModel
 class CloudBrowseViewModel @Inject constructor(
@@ -49,6 +50,7 @@ class CloudBrowseViewModel @Inject constructor(
     private val remoteMediaResolver: RemoteMediaResolver,
     private val remoteMediaInfoReader: RemoteMediaInfoReader,
     @Dispatcher(DispatcherType.IO) private val ioDispatcher: CoroutineDispatcher,
+    @Dispatcher(DispatcherType.Default) private val defaultDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     private val serverId: Long = savedStateHandle["serverId"] ?: 0L
@@ -60,12 +62,13 @@ class CloudBrowseViewModel @Inject constructor(
         ),
     )
     val uiState = _uiState.asStateFlow()
+    private var directoryLoadJob: Job? = null
     private var fileInfoJob: Job? = null
     private var fileInfoRequestId = 0L
     private var hasStarted = false
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(defaultDispatcher) {
             preferencesRepository.applicationPreferences.collect { preferences ->
                 _uiState.update { currentState ->
                     val previousSettings = currentState.preferences.cloudQuickSettings(currentState.server?.id).resolveQuickSettings(currentState.settingsDirectoryPath)
@@ -75,8 +78,7 @@ class CloudBrowseViewModel @Inject constructor(
                         preferences = preferences,
                         files = if (hasSortChanged) {
                             currentState.files.sortedForCloud(
-                                preferences = preferences,
-                                serverId = currentState.server?.id,
+                                settings = preferences.cloudQuickSettings(currentState.server?.id),
                                 directoryPath = currentState.settingsDirectoryPath,
                             )
                         } else {
@@ -117,7 +119,7 @@ class CloudBrowseViewModel @Inject constructor(
         viewModelScope.launch {
             val server = repository.getById(serverId)
             if (server == null) {
-                _uiState.update { it.copy(isError = true, errorMessage = "Server not found") }
+                _uiState.update { it.copy(isLoading = false, isError = true, errorMessage = "Server not found") }
                 return@launch
             }
             val serverRootPath = remoteMediaResolver.normalizeDirectoryPath(server, server.path)
@@ -139,7 +141,7 @@ class CloudBrowseViewModel @Inject constructor(
         val server = currentState.server ?: return
         val path = currentState.currentPath
 
-        if (currentState.isLoading) return
+        if (directoryLoadJob?.isActive == true) return
         if (!forceRefresh && currentState.hasLoadedDirectory) return
 
         _uiState.update {
@@ -150,7 +152,7 @@ class CloudBrowseViewModel @Inject constructor(
             )
         }
 
-        viewModelScope.launch(ioDispatcher) {
+        directoryLoadJob = viewModelScope.launch(ioDispatcher) {
             remoteMediaResolver.listBrowsableFiles(server, path, forceRefresh = forceRefresh)
                 .onSuccess { files ->
                     _uiState.update {
@@ -158,8 +160,7 @@ class CloudBrowseViewModel @Inject constructor(
                             isLoading = false,
                             isRefreshing = false,
                             files = files.sortedForCloud(
-                                preferences = it.preferences,
-                                serverId = server.id,
+                                settings = it.preferences.cloudQuickSettings(server.id),
                                 directoryPath = it.settingsDirectoryPath,
                             ),
                             isError = false,
@@ -371,9 +372,9 @@ class CloudBrowseViewModel @Inject constructor(
             nameWithExtension = name,
             width = videoStream?.frameWidth ?: 0,
             height = videoStream?.frameHeight ?: 0,
-            size = size,
+            size = size ?: 0L,
             formattedDuration = duration.takeIf { it > 0 }?.let(Utils::formatDurationMillis).orEmpty(),
-            formattedFileSize = Utils.formatFileSize(size),
+            formattedFileSize = size?.let(Utils::formatFileSize).orEmpty(),
             format = mediaInfo?.format ?: contentType.takeIf { it.isNotBlank() },
             videoStream = videoStream,
             audioStreams = mediaInfo?.audioStreams.orEmpty(),
@@ -385,17 +386,6 @@ class CloudBrowseViewModel @Inject constructor(
         val parentPath = path.trimEnd('/').substringBeforeLast("/", missingDelimiterValue = "")
         return parentPath.ifBlank { "/" }
     }
-
-    private fun List<RemoteFile>.sortedForCloud(
-        preferences: ApplicationPreferences,
-        serverId: Long?,
-        directoryPath: String,
-    ): List<RemoteFile> {
-        val settings = preferences.cloudQuickSettings(serverId).resolveQuickSettings(directoryPath)
-        val comparator = settings.sort.toSort().remoteFileComparator()
-        val (folders, videos) = partition(RemoteFile::isDirectory)
-        return folders.sortedWith(comparator) + videos.sortedWith(comparator)
-    }
 }
 
 @Stable
@@ -403,7 +393,7 @@ data class CloudBrowseUiState(
     val server: RemoteServer? = null,
     val currentPath: String = "/",
     val files: List<RemoteFile> = emptyList(),
-    val isLoading: Boolean = false,
+    val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val hasLoadedDirectory: Boolean = false,
     val isError: Boolean = false,

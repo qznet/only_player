@@ -2,7 +2,16 @@ package one.only.player.settings
 
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +21,7 @@ import one.only.player.core.ui.components.TvInitialFocusColumn
 import one.only.player.core.ui.components.tvFocusRing
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,16 +33,18 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.components.SearchTopAppBar
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.withBottomFallback
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -44,7 +56,14 @@ fun SettingsScreen(
 ) {
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(isSearchActive) {
+        if (!isSearchActive) {
+            delay(300)
+            searchQuery = ""
+        }
+    }
     val scrollBehavior = MiuixScrollBehavior()
+    val scrollState = rememberScrollState()
     // API 33 以下模糊效果不可用，相关开关不进搜索索引
     val shouldIndexBlurSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val nonIndexedBlurSettingResIds = setOf(
@@ -87,6 +106,11 @@ fun SettingsScreen(
         topBar = {
             AnimatedContent(
                 targetState = isSearchActive,
+                transitionSpec = {
+                    (fadeIn(tween(180, 60)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 12 })
+                        .togetherWith(fadeOut(tween(120)) + slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { -it / 12 })
+                        .using(SizeTransform { _, _ -> tween(300, easing = FastOutSlowInEasing) })
+                },
                 label = "settings_top_bar",
             ) { isSearching ->
                 if (isSearching) {
@@ -95,11 +119,9 @@ fun SettingsScreen(
                         placeholder = stringResource(R.string.search_settings),
                         searchFieldTestTag = "settings_search_field",
                         clearButtonTestTag = "btn_settings_search_clear",
+                        isActive = isSearchActive,
                         onQueryChange = { searchQuery = it },
-                        onClose = {
-                            isSearchActive = false
-                            searchQuery = ""
-                        },
+                        onClose = { isSearchActive = false },
                     )
                 } else {
                     AppTopAppBar(
@@ -140,38 +162,43 @@ fun SettingsScreen(
             }
         },
     ) { innerPadding ->
-        TvInitialFocusColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .verticalScroll(state = rememberScrollState())
-                .padding(innerPadding.withBottomFallback())
-                .padding(top = PageContentTopPadding)
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            visibleSections.forEach { section ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    section.rows.forEach { resolved ->
-                        ArrowPreference(
-                            modifier = Modifier
-                                .testTag("item_settings_${resolved.row.setting.name.lowercase()}")
-                                .tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)),
-                            title = resolved.title,
-                            summary = resolved.description,
-                            startAction = {
-                                MiuixIcon(
-                                    imageVector = resolved.row.icon,
-                                    contentDescription = null,
-                                    tint = MiuixTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(end = 12.dp),
-                                )
-                            },
-                            onClick = { onItemClick(resolved.row.setting) },
-                        )
+        val contentPadding = innerPadding.withBottomFallback()
+        Box(modifier = Modifier.fillMaxSize()) {
+            TvInitialFocusColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .verticalScroll(state = scrollState)
+                    .padding(contentPadding)
+                    .padding(top = PageContentTopPadding)
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                visibleSections.forEach { section ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        section.rows.forEach { resolved ->
+                            ArrowPreference(
+                                modifier = Modifier.testTag("item_settings_${resolved.row.setting.name.lowercase()}"),
+                                title = resolved.title,
+                                summary = resolved.description,
+                                startAction = {
+                                    MiuixIcon(
+                                        imageVector = resolved.row.icon(),
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(end = 12.dp),
+                                    )
+                                },
+                                onClick = { onItemClick(resolved.row.setting) },
+                            )
+                        }
                     }
                 }
             }
+            AppVerticalScrollbar(
+                state = scrollState,
+                contentPadding = contentPadding,
+            )
         }
     }
 }
@@ -200,6 +227,7 @@ enum class Setting {
     DECODER,
     AUDIO,
     SUBTITLE,
+    MCP,
     GENERAL,
     ABOUT,
 }
@@ -224,6 +252,7 @@ private enum class SettingSection(
     ),
     SYSTEM_AND_SUPPORT(
         rows = listOf(
+            SettingRow.MCP,
             SettingRow.GENERAL,
             SettingRow.ABOUT,
         ),
@@ -234,25 +263,32 @@ private enum class SettingSection(
 internal enum class SettingRow(
     val titleResId: Int,
     val descriptionResId: Int,
-    val icon: ImageVector,
+    val icon: @Composable () -> ImageVector,
     val setting: Setting,
     val subSettingResIds: List<Int> = emptyList(),
 ) {
     APPEARANCE(
         titleResId = R.string.appearance_name,
         descriptionResId = R.string.appearance_description,
-        icon = AppIcons.Appearance,
+        icon = { AppIcons.Appearance },
         setting = Setting.APPEARANCE,
         subSettingResIds = listOf(
             R.string.theme_mode,
             R.string.dark_theme,
             R.string.dynamic_theme,
+            R.string.app_icon_style,
             R.string.app_language,
             R.string.app_language_description,
             R.string.home_title_long_press_to_root,
             R.string.home_title_long_press_to_root_description,
-            R.string.floating_navigation_bar,
-            R.string.floating_navigation_bar_description,
+            R.string.navigation_bar_style,
+            R.string.navigation_bar_style_standard,
+            R.string.navigation_bar_style_floating,
+            R.string.navigation_bar_style_miuix,
+            R.string.top_bar_style,
+            R.string.popup_menu_style,
+            R.string.popup_menu_style_default,
+            R.string.bar_style_hyperos4,
             R.string.top_bar_blur,
             R.string.top_bar_blur_description,
             R.string.floating_navigation_bar_blur,
@@ -260,12 +296,13 @@ internal enum class SettingRow(
             R.string.show_cloud_tab,
             R.string.show_cloud_tab_description,
             R.string.predictive_back_gesture,
+            R.string.app_scale,
         ),
     ),
     MEDIA_LIBRARY(
         titleResId = R.string.media_library,
         descriptionResId = R.string.media_library_description,
-        icon = AppIcons.Movie,
+        icon = { AppIcons.Movie },
         setting = Setting.MEDIA_LIBRARY,
         subSettingResIds = listOf(
             R.string.manage_folders,
@@ -282,7 +319,7 @@ internal enum class SettingRow(
     PLAYER(
         titleResId = R.string.player_name,
         descriptionResId = R.string.player_description,
-        icon = AppIcons.Player,
+        icon = { AppIcons.Player },
         setting = Setting.PLAYER,
         subSettingResIds = listOf(
             R.string.resume,
@@ -290,21 +327,24 @@ internal enum class SettingRow(
             R.string.autoplay_settings,
             R.string.pause_at_end_of_queue,
             R.string.pip_mode,
+            R.string.custom_pip_style,
             R.string.pip_auto_enter,
             R.string.background_play,
             R.string.player_screen_orientation,
+            R.string.video_landscape_orientation,
             R.string.remember_player_screen_orientation,
             R.string.remember_brightness_level,
             R.string.controller_timeout,
             R.string.dim_video_when_controls_visible,
             R.string.customize_player_controls,
             R.string.customize_player_controls_description,
+            R.string.volume_brightness_bar_style,
         ),
     ),
     GESTURES(
         titleResId = R.string.gestures_name,
         descriptionResId = R.string.gestures_description,
-        icon = AppIcons.SwipeHorizontal,
+        icon = { AppIcons.Gesture },
         setting = Setting.GESTURES,
         subSettingResIds = listOf(
             R.string.double_tap,
@@ -324,7 +364,7 @@ internal enum class SettingRow(
     DECODER(
         titleResId = R.string.video_processing,
         descriptionResId = R.string.decoder_desc,
-        icon = AppIcons.Decoder,
+        icon = { AppIcons.VideoProcessing },
         setting = Setting.DECODER,
         subSettingResIds = listOf(
             R.string.decoder_priority,
@@ -340,7 +380,7 @@ internal enum class SettingRow(
     AUDIO(
         titleResId = R.string.audio,
         descriptionResId = R.string.audio_desc,
-        icon = AppIcons.Audio,
+        icon = { AppIcons.Audio },
         setting = Setting.AUDIO,
         subSettingResIds = listOf(
             R.string.preferred_audio_lang,
@@ -358,7 +398,7 @@ internal enum class SettingRow(
     SUBTITLE(
         titleResId = R.string.subtitle,
         descriptionResId = R.string.subtitle_desc,
-        icon = AppIcons.Subtitle,
+        icon = { AppIcons.Subtitle },
         setting = Setting.SUBTITLE,
         subSettingResIds = listOf(
             R.string.subtitle_auto_load,
@@ -375,10 +415,25 @@ internal enum class SettingRow(
             R.string.system_caption_style,
         ),
     ),
+    MCP(
+        titleResId = R.string.mcp_name,
+        descriptionResId = R.string.mcp_description,
+        icon = { AppIcons.Server },
+        setting = Setting.MCP,
+        subSettingResIds = listOf(
+            R.string.mcp_local_section,
+            R.string.mcp_local_enable,
+            R.string.mcp_local_port,
+            R.string.mcp_local_lan_access,
+            R.string.mcp_local_token,
+            R.string.mcp_external_section,
+            R.string.mcp_add_server,
+        ),
+    ),
     GENERAL(
         titleResId = R.string.general_name,
         descriptionResId = R.string.general_description,
-        icon = AppIcons.ExtraSettings,
+        icon = { AppIcons.ExtraSettings },
         setting = Setting.GENERAL,
         subSettingResIds = listOf(
             R.string.prevent_screenshots,
@@ -392,7 +447,7 @@ internal enum class SettingRow(
     ABOUT(
         titleResId = R.string.about_name,
         descriptionResId = R.string.about_description,
-        icon = AppIcons.Info,
+        icon = { AppIcons.Info },
         setting = Setting.ABOUT,
         subSettingResIds = listOf(
             R.string.architecture,

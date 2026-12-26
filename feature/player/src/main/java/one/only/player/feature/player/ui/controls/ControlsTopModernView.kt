@@ -2,7 +2,6 @@ package one.only.player.feature.player.ui.controls
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import one.only.player.core.model.PlayerControl
-import one.only.player.core.ui.components.tvFocusRing
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.copy
@@ -52,7 +50,10 @@ internal fun ControlsTopModernView(
     ) {
         MiuixIconButton(
             modifier = Modifier
-                .tvFocusRing(shape = CircleShape, color = Color.White)
+                .playerFocusableControl(
+                    label = stringResource(R.string.navigate_up),
+                    shortcutKey = "Esc",
+                )
                 .testTag("btn_back"),
             onClick = onBackClick,
         ) {
@@ -82,7 +83,10 @@ internal fun ControlsTopModernView(
         )
         MiuixIconButton(
             modifier = Modifier
-                .tvFocusRing(shape = CircleShape, color = Color.White)
+                .playerFocusableControl(
+                    label = stringResource(R.string.menu),
+                    shortcutKey = "Menu",
+                )
                 .testTag("btn_menu"),
             onClick = onMenuClick,
         ) {

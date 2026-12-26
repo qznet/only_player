@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from build_support.concurrency import DEFAULT_JOBS, gradle_concurrency_args, parse_jobs
 from prebuild import MIN_JDK, Jdk, current_portable_jdk, detect_sdk, read_java_major
 
 SUPPORTED_ABIS = ("arm64-v8a", "x86_64", "armeabi-v7a")
@@ -139,12 +140,13 @@ def sanitize_file_part(value: str) -> str:
     return sanitized
 
 
-def resolve_abis(abi: str | None) -> list[str]:
-    if not abi:
-        return list(SUPPORTED_ABIS)
-    if abi not in SUPPORTED_ABIS:
-        fail(f"unsupported ABI: {abi} (supported: {', '.join(SUPPORTED_ABIS)})")
-    return [abi]
+def read_supported_abis() -> tuple[str, ...]:
+    properties_file = Path(__file__).resolve().parents[1] / "gradle.properties"
+    properties = properties_file.read_text(encoding="utf-8")
+    match = re.search(r"^onlyplayer\.supportedAbis\s*=\s*(.+)$", properties, re.MULTILINE)
+    if not match:
+        fail("onlyplayer.supportedAbis missing in gradle.properties")
+    return tuple(abi.strip() for abi in match.group(1).split(","))
 
 
 def gradlew_path(project_root: Path) -> Path:
@@ -176,10 +178,6 @@ def gradle_env(java_home: Path, sdk_dir: Path) -> dict[str, str]:
     return env
 
 
-def build_type_name(build_type: str) -> str:
-    return "debug" if build_type == "debug" else ""
-
-
 def assemble_task(build_type: str) -> str:
     # AGP keeps hyphenated build type names as-is in the assemble task name,
     # e.g. "release-with-debug-signing" -> "assembleRelease-with-debug-signing".
@@ -194,12 +192,8 @@ def apk_source_names(abi: str, build_type: str) -> list[str]:
 
 
 def apk_target_name(app_info: AppInfo, abi: str, build_type: str) -> str:
-    parts = [app_info.name]
-    type_name = build_type_name(build_type)
-    if type_name:
-        parts.append(type_name)
-    parts.extend([abi, app_info.version_name])
-    return "-".join(parts) + ".apk"
+    suffix = "" if build_type == "release" else f"_{build_type}"
+    return f"{app_info.name}_{app_info.version_name}_{abi}{suffix}.apk"
 
 
 def clean_output_dir(project_root: Path) -> None:
@@ -246,10 +240,10 @@ def build_apk(args: argparse.Namespace) -> None:
     console = Console(args.verbose)
     project_root = resolve_project_root()
     app_info = read_app_info(project_root)
-    abis = resolve_abis(args.abi)
+    abis = [args.abi] if args.abi else list(args.supported_abis)
     build_type = args.build_type
 
-    console.info(f"app={app_info.name} version={app_info.version_name} code={app_info.version_code} abi={', '.join(abis)} type={build_type}")
+    console.info(f"app={app_info.name} version={app_info.version_name} code={app_info.version_code} abi={', '.join(abis)} type={build_type} jobs={args.jobs}")
     if args.clean:
         clean_output_dir(project_root)
         console.ok("output dir cleaned")
@@ -260,6 +254,7 @@ def build_apk(args: argparse.Namespace) -> None:
     console.step(1, 2, "Build APK")
     gradle_args = [
         f"-Dorg.gradle.java.home={jdk.home}",
+        *gradle_concurrency_args(args.jobs),
         assemble_task(build_type),
         f"-PabiFilter={','.join(abis)}",
         *signing_args_from_env(),
@@ -272,7 +267,8 @@ def build_apk(args: argparse.Namespace) -> None:
         env=gradle_env(jdk.home, sdk_dir),
     )
     if result.returncode != 0:
-        fail("apk build failed")
+        print("error: apk build failed", file=sys.stderr)
+        raise SystemExit(result.returncode)
     console.ok("apk build done")
 
     console.step(2, 2, "Collect APK")
@@ -292,13 +288,15 @@ def build_parser() -> argparse.ArgumentParser:
         "build-apk",
         help="Build APK files",
         description="Build APK files with Gradle, then copy outputs to build/apk.",
-        epilog="Name format: <app>-debug-<abi>-<version>.apk for debug, otherwise <app>-<abi>-<version>.apk.",
+        epilog="Name format: <app>_<version>_<abi>.apk for release; other build types append _<build-type> before .apk.",
     )
     apk.add_argument("-v", "--verbose", action="store_true", help="Print Gradle output and command details")
-    apk.add_argument("--abi", choices=SUPPORTED_ABIS, help="Build only one ABI; default builds all supported ABIs")
+    supported_abis = read_supported_abis()
+    apk.add_argument("--abi", choices=supported_abis, help="Build only one ABI; default builds all supported ABIs")
     apk.add_argument("--build-type", default="release", choices=("debug", "release", "release-with-debug-signing"), help="Gradle build type; default: release")
     apk.add_argument("--clean", action="store_true", help="Remove old APK files from build/apk before building")
-    apk.set_defaults(func=build_apk)
+    apk.add_argument("--jobs", type=parse_jobs, default=DEFAULT_JOBS, help="Parallel build jobs, 1-64 (default: 12)")
+    apk.set_defaults(func=build_apk, supported_abis=supported_abis)
     return parser
 
 
@@ -306,7 +304,11 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    args = build_parser().parse_args()
+    parser = build_parser()
+    if len(sys.argv) == 1:
+        parser.print_help()
+        return 0
+    args = parser.parse_args()
     args.func(args)
     return 0
 

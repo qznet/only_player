@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import one.only.player.core.model.ApplicationPreferences
 import one.only.player.core.model.Folder
+import one.only.player.core.model.MediaLayoutMode
 import one.only.player.core.model.MediaViewMode
 import one.only.player.core.model.StoragePath
 import one.only.player.core.model.Video
@@ -38,6 +39,7 @@ import one.only.player.core.model.resolveMediaLayouts
 import one.only.player.core.model.resolveQuickSettings
 import one.only.player.core.model.withQuickSettings
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CardItemGap
 import one.only.player.core.ui.components.ListSectionTitle
 import one.only.player.core.ui.extensions.subtractBottomPadding
@@ -70,6 +72,7 @@ fun MediaView(
         preferences.withQuickSettings(null, preferences.resolveQuickSettings(layoutDirectory))
     }
     PreserveMediaLayoutScroll(layoutDirectory?.value.orEmpty(), layouts, lazyGridState)
+    val idleVisibleKeys by rememberIdleVisibleItemKeys(lazyGridState)
     BoxWithConstraints {
         val layoutDirection = LocalLayoutDirection.current
         val visualContentPadding = contentPadding.subtractBottomPadding(MediaItemContentPadding)
@@ -86,6 +89,8 @@ fun MediaView(
             hasFolders = rootFolder.folderList.isNotEmpty(),
             hasVideos = rootFolder.mediaList.isNotEmpty(),
         )
+        val isSingleColumnFolderGrid = layouts.folders.layout.mode == MediaLayoutMode.GRID && geometry.folderColumns == 1
+        val isSingleColumnVideoGrid = layouts.videos.layout.mode == MediaLayoutMode.GRID && geometry.videoColumns == 1
 
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
@@ -101,7 +106,11 @@ fun MediaView(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             if (shouldShowHeaders && rootFolder.folderList.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(
+                    key = "header_folders",
+                    contentType = "section_header",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
                     ListSectionTitle(
                         text = stringResource(id = R.string.folders) + " (${rootFolder.folderList.size})",
                         contentPadding = PaddingValues(
@@ -115,12 +124,15 @@ fun MediaView(
             itemsIndexed(
                 items = rootFolder.folderList,
                 key = { _, folder -> folder.path },
+                contentType = { _, _ -> "folder" },
                 span = { _, _ -> GridItemSpan(geometry.folderSpan) },
             ) { index, folder ->
                 val isFolderSelected by remember { derivedStateOf { selectionManager.isFolderSelected(folder) } }
                 FolderItem(
                     folder = folder,
+                    shouldScrollName = folder.path in idleVisibleKeys,
                     layoutMode = layouts.folders.layout.mode,
+                    isSingleColumn = isSingleColumnFolderGrid,
                     modifier = Modifier.padding(horizontal = itemSpacing / 2),
                     isRecentlyPlayedFolder = rootFolder.isRecentlyPlayedVideo(folder.recentlyPlayedVideo),
                     preferences = displayPreferences,
@@ -141,13 +153,21 @@ fun MediaView(
             }
 
             if (preferences.mediaViewMode == MediaViewMode.FOLDER_TREE && rootFolder.folderList.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(
+                    key = "spacer_folder_tree",
+                    contentType = "spacer",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
                     Spacer(modifier = Modifier.size(8.dp))
                 }
             }
 
             if (shouldShowHeaders && rootFolder.mediaList.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(
+                    key = "header_videos",
+                    contentType = "section_header",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
                     ListSectionTitle(
                         text = stringResource(id = R.string.videos) + " (${rootFolder.mediaList.size})",
                         contentPadding = PaddingValues(
@@ -162,12 +182,14 @@ fun MediaView(
             itemsIndexed(
                 items = rootFolder.mediaList,
                 key = { _, video -> video.uriString },
+                contentType = { _, _ -> "video" },
                 span = { _, _ -> GridItemSpan(geometry.videoSpan) },
             ) { index, video ->
                 val isVideoSelected by remember { derivedStateOf { selectionManager.isVideoSelected(video) } }
                 VideoItem(
                     video = video,
                     layoutMode = layouts.videos.layout.mode,
+                    isSingleColumn = isSingleColumnVideoGrid,
                     preferences = displayPreferences,
                     isRecentlyPlayedVideo = rootFolder.isRecentlyPlayedVideo(video),
                     isSelected = isVideoSelected,
@@ -191,6 +213,10 @@ fun MediaView(
                 )
             }
         }
+        AppVerticalScrollbar(
+            state = lazyGridState,
+            contentPadding = contentPadding,
+        )
     }
 }
 

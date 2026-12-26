@@ -1,20 +1,26 @@
 package one.only.player.feature.player.ui.controls
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.time.Duration
 import one.only.player.core.model.PlayerControl
-import one.only.player.core.ui.components.tvFocusRing
 import one.only.player.feature.player.LocalControlsVisibilityState
 import one.only.player.feature.player.ui.MenuRoute
 import one.only.player.feature.player.ui.PlayerControlAction
@@ -68,21 +74,43 @@ internal fun PlayerCornerControlButton(
     binding: PlayerControlBinding,
     onClick: () -> Unit,
 ) {
+    val iconTint = when {
+        !binding.isEnabled -> Color.White.copy(alpha = 0.4f)
+        binding.isHighlighted -> MaterialTheme.colorScheme.primary
+        else -> Color.White
+    }
     MiuixIconButton(
         modifier = Modifier
             .size(PlayerCornerControlSize)
-            .tvFocusRing(shape = CircleShape, color = Color.White)
+            .playerFocusableControl(
+                label = binding.label,
+                shortcutKey = binding.control.shortcutKey(),
+            )
             .testTag(binding.cornerTestTag),
         onClick = onClick,
         enabled = binding.isEnabled,
     ) {
-        MiuixIcon(
-            modifier = Modifier.size(24.dp),
-            imageVector = binding.icon,
-            contentDescription = binding.label,
-            tint = if (binding.isEnabled) Color.White else Color.White.copy(alpha = 0.4f),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            MiuixIcon(
+                modifier = Modifier.size(24.dp),
+                imageVector = binding.icon,
+                contentDescription = binding.label,
+                tint = iconTint,
+            )
+            if (binding.hasStatusDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 1.dp, end = 1.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(CastActiveDotColor)
+                        .border(1.dp, Color.Black.copy(alpha = 0.65f), CircleShape),
+                )
+            }
+        }
     }
 }
 
 private val PlayerCornerControlSize = 40.dp
+private val CastActiveDotColor = Color(0xFF4ADE80)

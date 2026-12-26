@@ -2,6 +2,7 @@
 
 package one.only.player.navigation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,22 +10,38 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,12 +50,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.Serializable
+import one.only.player.core.model.HyperOsBottomBarDefaults
+import one.only.player.core.model.NavigationBarStyle
 import one.only.player.core.ui.R as UiR
 import one.only.player.core.ui.components.isTvDevice
 import one.only.player.core.ui.components.surfaceBlur
@@ -47,27 +64,39 @@ import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.LocalRootBottomBarPadding
 import one.only.player.ui.component.FloatingBottomBar
 import one.only.player.ui.component.FloatingBottomBarItem
+import one.only.player.ui.component.HyperOsBottomBar
+import top.yukonga.miuix.kmp.basic.DividerDefaults
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarDefaults
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // 根 Tab 定义，每项对应一个顶级导航目的地
 enum class RootDestination(
     val labelRes: Int,
-    val unselectedIcon: ImageVector,
-    val selectedIcon: ImageVector,
     val tag: String,
 ) {
-    HOME(UiR.string.tab_home, AppIcons.HomeLine, AppIcons.HomeFilled, "root_tab_home"),
-    CLOUD(UiR.string.tab_cloud, AppIcons.CloudLine, AppIcons.CloudFilled, "root_tab_cloud"),
-    FAVORITES(UiR.string.tab_favorites, AppIcons.FavoritesLine, AppIcons.FavoritesFilled, "root_tab_favorites"),
-    SETTINGS(UiR.string.tab_settings, AppIcons.SettingsLine, AppIcons.SettingsFilled, "root_tab_settings"),
+    HOME(UiR.string.tab_home, "root_tab_home"),
+    CLOUD(UiR.string.tab_cloud, "root_tab_cloud"),
+    FAVORITES(UiR.string.tab_favorites, "root_tab_favorites"),
+    SETTINGS(UiR.string.tab_settings, "root_tab_settings"),
+    ;
+
+    @Composable
+    fun icon(isSelected: Boolean): ImageVector = when (this) {
+        HOME -> if (isSelected) AppIcons.HomeFilled else AppIcons.HomeLine
+        CLOUD -> if (isSelected) AppIcons.CloudFilled else AppIcons.CloudLine
+        FAVORITES -> if (isSelected) AppIcons.FavoritesFilled else AppIcons.FavoritesLine
+        SETTINGS -> if (isSelected) AppIcons.SettingsFilled else AppIcons.SettingsLine
+    }
 }
 
 @Serializable
@@ -83,39 +112,28 @@ fun rememberVisibleRootDestinations(shouldShowCloudTab: Boolean): List<RootDesti
 fun RootScaffold(
     rootNavigationState: RootNavigationState,
     modifier: Modifier = Modifier,
-    shouldUseFloatingNavigationBar: Boolean = false,
-    shouldBlurFloatingNavigationBar: Boolean = true,
-    shouldShowBottomBar: Boolean = true,
+    navigationBarStyle: NavigationBarStyle = NavigationBarStyle.STANDARD,
+    shouldBlurNavigationBar: Boolean = true,
+    hyperOsBottomBarWidthPercent: Int = HyperOsBottomBarDefaults.DEFAULT_WIDTH_PERCENT,
+    hyperOsBottomBarHeightDp: Int = HyperOsBottomBarDefaults.DEFAULT_HEIGHT_DP,
     content: @Composable (RootDestination) -> Unit,
 ) {
     val destinations = rootNavigationState.destinations
-    val currentPage = rootNavigationState.pagerState.currentPage
-    LaunchedEffect(currentPage) {
-        rootNavigationState.syncPage()
+    LaunchedEffect(rootNavigationState) {
+        snapshotFlow { rootNavigationState.pagerState.currentPage }.collect {
+            rootNavigationState.syncPage()
+        }
     }
     LaunchedEffect(destinations) {
         rootNavigationState.clampToDestinations()
     }
-    if (!shouldShowBottomBar) {
-        Box(modifier = modifier.fillMaxSize()) {
-            HorizontalPager(
-                modifier = Modifier.fillMaxSize(),
-                state = rootNavigationState.pagerState,
-                // 首帧只组合首页，优先显示已缓存的媒体内容。
-                beyondViewportPageCount = 0,
-                key = { page -> destinations[page] },
-            ) { page ->
-                content(destinations[page])
-            }
-        }
-        return
-    }
-
-    val bottomBarPadding = rememberRootBottomBarPadding(shouldUseFloatingNavigationBar)
+    val hyperOsMinimumHeight = hyperOsBottomBarHeightDp.coerceIn(HyperOsBottomBarDefaults.heightDpRange).dp
+    var hyperOsMeasuredHeight by remember(hyperOsMinimumHeight) { mutableStateOf(hyperOsMinimumHeight) }
+    val bottomBarPadding = rememberRootBottomBarPadding(navigationBarStyle, hyperOsMeasuredHeight)
     val floatingBlurBackdrop = rememberRootBlurBackdrop(
-        shouldBlurNavigationBar = shouldBlurFloatingNavigationBar,
+        navigationBarStyle = navigationBarStyle,
+        shouldBlurNavigationBar = shouldBlurNavigationBar,
     )
-
     // 底栏 UP 的落点：当前页内容容器。底栏与分页是兄弟节点，几何搜索不会可靠地跨回去，
     // 焦点一到这排就回不到上面的列表；显式交给它才回得去。
     // 容器自身也可聚焦：FocusRequester 只能落在可聚焦节点上，否则 requestFocus 无效。
@@ -145,51 +163,99 @@ fun RootScaffold(
         RootBottomBar(
             currentRoot = rootNavigationState.selectedDestination,
             destinations = destinations,
-            shouldUseFloatingNavigationBar = shouldUseFloatingNavigationBar,
+            navigationBarStyle = navigationBarStyle,
             floatingBlurBackdrop = floatingBlurBackdrop,
+            hyperOsBottomBarWidthPercent = hyperOsBottomBarWidthPercent,
+            hyperOsMinimumHeight = hyperOsMinimumHeight,
+            onHyperOsHeightChange = { hyperOsMeasuredHeight = it },
             onTabSelected = rootNavigationState::animateTo,
-            modifier = Modifier.align(Alignment.BottomCenter),
             contentFocusRequester = pageContentFocusRequester,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
 
 @Composable
 fun rememberRootBottomBarPadding(
-    shouldUseFloatingNavigationBar: Boolean,
+    navigationBarStyle: NavigationBarStyle,
+    hyperOsMeasuredHeight: Dp = HyperOsBottomBarDefaults.DEFAULT_HEIGHT_DP.dp,
 ): PaddingValues {
     // 内容区底部预留：系统导航栏 + 底栏高度，避免导航栏遮挡内容。
     val navigationBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val navigationBarHeight = if (shouldUseFloatingNavigationBar) FLOATING_NAV_BAR_RESERVED_HEIGHT else NAV_BAR_CONTENT_HEIGHT
-    return remember(navigationBarsBottom, navigationBarHeight) {
-        PaddingValues(bottom = navigationBarsBottom + navigationBarHeight)
+    val bottomInset = when (navigationBarStyle) {
+        NavigationBarStyle.STANDARD -> standardBottomBarInsets().asPaddingValues().calculateBottomPadding()
+        NavigationBarStyle.HYPER_OS_4 ->
+            WindowInsets.navigationBars
+                .union(WindowInsets.displayCutout)
+                .union(WindowInsets.captionBar)
+                .asPaddingValues()
+                .calculateBottomPadding()
+        NavigationBarStyle.FLOATING, NavigationBarStyle.MIUIX -> navigationBarsBottom
+    }
+    val navigationBarHeight = when (navigationBarStyle) {
+        NavigationBarStyle.STANDARD -> NAV_BAR_CONTENT_HEIGHT + DividerDefaults.Thickness
+        NavigationBarStyle.FLOATING -> FLOATING_NAV_BAR_RESERVED_HEIGHT
+        NavigationBarStyle.HYPER_OS_4 -> hyperOsMeasuredHeight + 22.dp
+        NavigationBarStyle.MIUIX -> {
+            // 最小高度和底部间距与 Miuix 0.9.4 原生悬浮栏一致。
+            val bottomSpacing = if (navigationBarsBottom > 0.dp) 26.dp else 36.dp
+            val captionBarBottom = WindowInsets.captionBar.asPaddingValues().calculateBottomPadding()
+            val contentHeight = FloatingNavigationBarDefaults.IconSize + FloatingNavigationBarDefaults.IconPadding * 2
+            maxOf(52.dp, contentHeight + captionBarBottom) + bottomSpacing
+        }
+    }
+    return remember(bottomInset, navigationBarHeight) {
+        PaddingValues(bottom = bottomInset + navigationBarHeight)
     }
 }
 
 @Composable
 fun rememberRootBlurBackdrop(
+    navigationBarStyle: NavigationBarStyle,
     shouldBlurNavigationBar: Boolean,
 ): LayerBackdrop? {
-    if (!shouldBlurNavigationBar || !isRuntimeShaderSupported()) return null
+    if (!navigationBarStyle.canBlurBackground || !shouldBlurNavigationBar || !isRuntimeShaderSupported()) return null
 
-    val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
 }
 
 @Composable
 fun RootBottomBar(
     currentRoot: RootDestination,
     destinations: List<RootDestination>,
-    shouldUseFloatingNavigationBar: Boolean,
+    navigationBarStyle: NavigationBarStyle,
     floatingBlurBackdrop: Backdrop?,
     modifier: Modifier = Modifier,
+    hyperOsBottomBarWidthPercent: Int = HyperOsBottomBarDefaults.DEFAULT_WIDTH_PERCENT,
+    hyperOsMinimumHeight: Dp = HyperOsBottomBarDefaults.DEFAULT_HEIGHT_DP.dp,
+    onHyperOsHeightChange: (Dp) -> Unit = {},
     contentFocusRequester: FocusRequester? = null,
     onTabSelected: (RootDestination) -> Unit,
 ) {
-    if (shouldUseFloatingNavigationBar) {
+    if (navigationBarStyle == NavigationBarStyle.HYPER_OS_4) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.captionBar).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            HyperOsBottomBar(
+                currentRoot = currentRoot,
+                destinations = destinations,
+                backdrop = floatingBlurBackdrop,
+                minimumHeight = hyperOsMinimumHeight,
+                onHeightChange = onHyperOsHeightChange,
+                onTabSelected = onTabSelected,
+                modifier = Modifier
+                    .fillMaxWidth(hyperOsBottomBarWidthPercent.coerceIn(HyperOsBottomBarDefaults.widthPercentRange) / 100f)
+                    .testTag("root_navigation_bar_hyperos4"),
+            )
+        }
+        return
+    }
+    if (navigationBarStyle == NavigationBarStyle.FLOATING) {
         FloatingRootBottomBar(
             currentRoot = currentRoot,
             destinations = destinations,
@@ -201,26 +267,75 @@ fun RootBottomBar(
         return
     }
 
-    val isBlurEnabled = floatingBlurBackdrop != null
-    val barColor = if (isBlurEnabled) Color.Transparent else MiuixTheme.colorScheme.surface
+    if (navigationBarStyle == NavigationBarStyle.MIUIX) {
+        MiuixFloatingRootBottomBar(
+            currentRoot = currentRoot,
+            destinations = destinations,
+            modifier = modifier,
+            onTabSelected = onTabSelected,
+        )
+        return
+    }
+
+    val barColor = if (floatingBlurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
     val isTv = isTvDevice()
     val bottomBarFocusRequester = remember { FocusRequester() }
     if (isTv) {
-        // TV 上请求初始焦点到当前选中的 Tab，使遥控器 DPAD 能开始导航（Tab 本身已是 clickable 可聚焦）。
         LaunchedEffect(Unit) { bottomBarFocusRequester.requestFocus() }
     }
-    NavigationBar(
-        modifier = modifier.surfaceBlur(floatingBlurBackdrop),
-        color = barColor,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .surfaceBlur(floatingBlurBackdrop)
+            .background(barColor)
+            .windowInsetsPadding(standardBottomBarInsets()),
     ) {
-        destinations.forEach { target ->
-            RootNavigationBarItem(
-                destination = target,
-                isSelected = currentRoot == target,
-                onClick = { onTabSelected(target) },
-                focusRequester = if (currentRoot == target) bottomBarFocusRequester else null,
-                upFocusRequester = contentFocusRequester,
-            )
+        HorizontalDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
+                .selectableGroup(),
+        ) {
+            destinations.forEach { target ->
+                RootNavigationBarItem(
+                    destination = target,
+                    isSelected = currentRoot == target,
+                    focusRequester = if (currentRoot == target) bottomBarFocusRequester else null,
+                    upFocusRequester = contentFocusRequester,
+                    onClick = { onTabSelected(target) },
+                )
+            }
+        }
+    }
+}
+
+// 标准底栏只消费系统实际占用的空间，导航栏隐藏时不补最小间距。
+@Composable
+private fun standardBottomBarInsets(): WindowInsets = WindowInsets.navigationBars
+    .union(WindowInsets.displayCutout)
+    .union(WindowInsets.captionBar)
+    .only(WindowInsetsSides.Bottom)
+
+@Composable
+private fun MiuixFloatingRootBottomBar(
+    currentRoot: RootDestination,
+    destinations: List<RootDestination>,
+    modifier: Modifier = Modifier,
+    onTabSelected: (RootDestination) -> Unit,
+) {
+    // 原生组件将 modifier 用于内部导航条，外层单独承接底部对齐。
+    Box(modifier = modifier.testTag("root_navigation_bar_miuix")) {
+        FloatingNavigationBar {
+            destinations.forEach { target ->
+                FloatingNavigationBarItem(
+                    modifier = Modifier.testTag(target.tag),
+                    selected = currentRoot == target,
+                    onClick = { onTabSelected(target) },
+                    icon = target.icon(isSelected = currentRoot == target),
+                    label = stringResource(target.labelRes),
+                )
+            }
         }
     }
 }
@@ -235,14 +350,12 @@ private fun FloatingRootBottomBar(
     onTabSelected: (RootDestination) -> Unit,
 ) {
     val navigationBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // isBlurEnabled 为 false 时 backdrop 不被采样，兜底一个空 backdrop 即可
-    val fallbackBackdrop = rememberLayerBackdrop { drawContent() }
-    val backdrop = blurBackdrop ?: fallbackBackdrop
+    // 仅在模糊关闭时创建空 backdrop，避免模糊开启时额外分配一层 GraphicsLayer。
+    val backdrop = blurBackdrop ?: rememberLayerBackdrop()
     val selectedIndex = destinations.indexOf(currentRoot).coerceAtLeast(0)
     val isTv = isTvDevice()
     val bottomBarFocusRequester = remember { FocusRequester() }
     if (isTv) {
-        // TV 上请求初始焦点到当前选中的 Tab，使遥控器 DPAD 能开始导航。
         LaunchedEffect(Unit) { bottomBarFocusRequester.requestFocus() }
     }
 
@@ -256,18 +369,18 @@ private fun FloatingRootBottomBar(
     ) {
         destinations.forEach { target ->
             val label = stringResource(target.labelRes)
-                FloatingBottomBarItem(
-                    onClick = { onTabSelected(target) },
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 76.dp)
-                        .testTag(target.tag)
-                        .then(if (currentRoot == target) Modifier.focusRequester(bottomBarFocusRequester) else Modifier)
-                        .focusProperties { up = contentFocusRequester ?: FocusRequester.Default }
-                        .tvFocusRing(shape = RoundedCornerShape(16.dp)),
+            FloatingBottomBarItem(
+                onClick = { onTabSelected(target) },
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 76.dp)
+                    .testTag(target.tag)
+                    .then(if (currentRoot == target) Modifier.focusRequester(bottomBarFocusRequester) else Modifier)
+                    .focusProperties { up = contentFocusRequester ?: FocusRequester.Default }
+                    .tvFocusRing(shape = RoundedCornerShape(16.dp)),
             ) {
                 // 图标恒用 onSurface，选中态由上层 tint 采样药丸表现
                 Icon(
-                    imageVector = if (currentRoot == target) target.selectedIcon else target.unselectedIcon,
+                    imageVector = target.icon(isSelected = currentRoot == target),
                     contentDescription = label,
                     tint = MiuixTheme.colorScheme.onSurface,
                     modifier = Modifier.size(26.dp),
@@ -290,9 +403,9 @@ private fun RowScope.RootNavigationBarItem(
     destination: RootDestination,
     isSelected: Boolean,
     itemHeight: androidx.compose.ui.unit.Dp = NAV_BAR_CONTENT_HEIGHT,
-    onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
 ) {
     val tint = if (isSelected) {
         MiuixTheme.colorScheme.onSurfaceContainer
@@ -308,8 +421,6 @@ private fun RowScope.RootNavigationBarItem(
             .weight(1f)
             .testTag(destination.tag)
             .then(focusModifier)
-            // 底栏与分页内容是兄弟节点，UP 的几何搜索不会可靠地跨回去，焦点一到这排就回不去上面的列表。
-            // 显式把 UP 交给当前页首行，遥控器才能从底栏回到文件列表。
             .focusProperties { up = upFocusRequester ?: FocusRequester.Default }
             .tvFocusRing(shape = RoundedCornerShape(12.dp))
             .clickable(
@@ -322,7 +433,7 @@ private fun RowScope.RootNavigationBarItem(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = if (isSelected) destination.selectedIcon else destination.unselectedIcon,
+            imageVector = destination.icon(isSelected = isSelected),
             contentDescription = label,
             tint = tint,
             modifier = Modifier.size(26.dp),

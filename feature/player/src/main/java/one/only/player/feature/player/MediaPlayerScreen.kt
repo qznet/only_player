@@ -1,54 +1,33 @@
 package one.only.player.feature.player
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Rect as AndroidRect
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
-import android.view.PixelCopy
-import android.view.SurfaceView
-import android.view.TextureView
-import android.view.View
-import android.view.ViewGroup
-import android.view.Window
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,22 +42,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -97,14 +77,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import java.util.Locale
-import kotlin.coroutines.resume
-import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import one.only.player.core.common.Logger
 import one.only.player.core.common.extensions.round
 import one.only.player.core.data.repository.ExternalSubtitleFontSource
@@ -115,6 +92,7 @@ import one.only.player.core.model.PlayerControlSlot
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Video
 import one.only.player.core.model.controllerAutoHideTimeoutSecondsOrNull
+import one.only.player.core.model.isCentered
 import one.only.player.core.model.playerControls
 import one.only.player.core.model.slotOf
 import one.only.player.core.ui.R as coreUiR
@@ -123,11 +101,15 @@ import one.only.player.core.ui.components.isTvDevice
 import one.only.player.core.ui.components.AudioEqualizerPanel
 import one.only.player.core.ui.components.AudioEqualizerPresetListContent
 import one.only.player.core.ui.components.SavePresetNameDialog
+import one.only.player.core.ui.components.SubtitleSettingsPage
 import one.only.player.core.ui.components.VideoFilterPresetListContent
 import one.only.player.core.ui.components.VideoFiltersPanel
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.playerCornerControlsCapacity
+import one.only.player.feature.player.cast.CastMediaSource
+import one.only.player.feature.player.cast.CastPhase
+import one.only.player.feature.player.cast.CastTransportState
 import one.only.player.feature.player.extensions.externalSubtitleId
 import one.only.player.feature.player.extensions.externalSubtitleIds
 import one.only.player.feature.player.extensions.nameRes
@@ -162,57 +144,74 @@ import one.only.player.feature.player.state.rememberVolumeAndBrightnessGestureSt
 import one.only.player.feature.player.state.rememberVolumeState
 import one.only.player.feature.player.state.seekAmountFormatted
 import one.only.player.feature.player.state.seekToPositionFormated
+import one.only.player.feature.player.ui.AddSubtitleContent
 import one.only.player.feature.player.ui.AudioTrackSelectorContent
+import one.only.player.feature.player.ui.CastPanelContent
+import one.only.player.feature.player.ui.CastStageOverlay
 import one.only.player.feature.player.ui.ChapterSwipeDirection
 import one.only.player.feature.player.ui.ChapterSwitchIndicator
 import one.only.player.feature.player.ui.ChaptersContent
 import one.only.player.feature.player.ui.DecoderPrioritySelectorContent
 import one.only.player.feature.player.ui.DoubleTapIndicator
+import one.only.player.feature.player.ui.LongPressSpeedOverlay
 import one.only.player.feature.player.ui.LoopModeSelectorContent
+import one.only.player.feature.player.ui.MenuMiniIslandContent
 import one.only.player.feature.player.ui.MenuOverlayView
 import one.only.player.feature.player.ui.MenuRootContent
 import one.only.player.feature.player.ui.MenuRoute
+import one.only.player.feature.player.ui.MiniIslandTwinActions
 import one.only.player.feature.player.ui.OnlineSubtitleLanguageContent
 import one.only.player.feature.player.ui.OnlineSubtitleSearchContent
-import one.only.player.feature.player.ui.OnlineSubtitleSearchSettingsContent
 import one.only.player.feature.player.ui.PlaybackMarksContent
 import one.only.player.feature.player.ui.PlaybackSpeedSelectorContent
+import one.only.player.feature.player.ui.PlayerControlsView
 import one.only.player.feature.player.ui.PlaylistContent
 import one.only.player.feature.player.ui.ShuffleModeSelectorContent
 import one.only.player.feature.player.ui.SleepTimerSelectorContent
 import one.only.player.feature.player.ui.SubtitleConfiguration
+import one.only.player.feature.player.ui.SubtitleDetailsContent
+import one.only.player.feature.player.ui.SubtitlePreferencesPanel
 import one.only.player.feature.player.ui.SubtitleSelectorContent
+import one.only.player.feature.player.ui.SubtitleSyncContent
 import one.only.player.feature.player.ui.ToggleOptionSelectorContent
-import one.only.player.feature.player.ui.VerticalProgressView
 import one.only.player.feature.player.ui.VideoContentScaleSelectorContent
 import one.only.player.feature.player.ui.VideoInfoContent
+import one.only.player.feature.player.ui.VolumeBrightnessOverlay
+import one.only.player.feature.player.ui.controls.AbLoopFeedbackIndicator
 import one.only.player.feature.player.ui.controls.ControlsBottomModernView
+import one.only.player.feature.player.ui.controls.ControlsCenterModernView
 import one.only.player.feature.player.ui.controls.ControlsTopModernView
+import one.only.player.feature.player.ui.controls.KeyboardShortcutsOverlay
+import one.only.player.feature.player.ui.controls.LocalPlayerInputHintsState
+import one.only.player.feature.player.ui.controls.PlayerInputHintsState
 import one.only.player.feature.player.ui.controls.UnlockControlsButton
-import one.only.player.feature.player.ui.panel.rememberFloatingPlayerPanelState
+import one.only.player.feature.player.ui.isStylePage
+import one.only.player.feature.player.ui.panel.LocalPlayerBackdrop
+import one.only.player.feature.player.ui.panel.canUseFrostedBackdrop
 import one.only.player.feature.player.ui.panel.rememberPlayerPanelTokens
+import one.only.player.feature.player.ui.panelSizeTier
+import one.only.player.feature.player.ui.panelTitle
 import one.only.player.feature.player.ui.playerControlBindings
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 private const val TAG = "MediaPlayerScreen"
-private const val AMBIENCE_FRAME_CAPTURE_MAX_SIZE = 240
-private const val AMBIENCE_FRAME_CAPTURE_PLAYING_INTERVAL_MS = 300L
-private const val AMBIENCE_FRAME_CAPTURE_PAUSED_INTERVAL_MS = 1_000L
-private const val AMBIENCE_FRAME_CAPTURE_BUFFERING_RETRY_MS = 250L
-private const val AMBIENCE_FRAME_CAPTURE_MEDIA_TRANSITION_DELAY_MS = 350L
-private const val AMBIENCE_FRAME_CAPTURE_SEEK_RESUME_DELAY_MS = 350L
-private const val AMBIENCE_FRAME_NEAR_BLACK_CONFIRM_COUNT = 10
-private const val AMBIENCE_FRAME_NEAR_BLACK_AVERAGE_LUMA = 6f
-private const val AMBIENCE_FRAME_NEAR_BLACK_MAX_LUMA = 18f
-private const val AMBIENCE_VISIBLE_ALPHA_THRESHOLD = 16
+private const val GESTURE_PREFERENCE_SAVE_DEBOUNCE_MS = 300L
 private const val CHAPTER_SWITCH_FEEDBACK_DURATION_MS = 1_400L
 private const val PLAYBACK_SPEED_MIN = 0.2f
 private const val PLAYBACK_SPEED_MAX = 4.0f
 private const val PLAYBACK_SPEED_KEYBOARD_STEP = 0.1f
+private const val AB_LOOP_FEEDBACK_DURATION_MS = 1_300L
+private const val CAST_VOLUME_STEP = 5
+private const val FROSTED_BACKDROP_REFRESH_INTERVAL_NS = 33_000_000L
+private const val CONTROLS_SCRIM_ALPHA = 0.50f
+private const val NON_BLUR_MENU_SCRIM_ALPHA = 0.35f
 
 val LocalControlsVisibilityState = compositionLocalOf<ControlsVisibilityState?> { null }
 
@@ -265,13 +264,23 @@ private fun handleVerticalDirectionKey(
 @Composable
 internal fun MediaPlayerScreen(
     player: Player?,
+    videoOutputGeneration: Long,
     viewModel: PlayerViewModel,
+    subtitlePanelViewModel: SubtitlePanelViewModel,
     playerPreferences: PlayerPreferences,
     externalSubtitleFontSource: ExternalSubtitleFontSource?,
     modifier: Modifier = Modifier,
     onSelectSubtitleClick: () -> Unit,
+    onSelectAudioTrackClick: () -> Unit = {},
+    onRemoveAudioTrackClick: (String) -> Unit = {},
     onAddOnlineSubtitleClick: (String) -> Unit,
+    onSaveSubtitleClick: (String) -> Unit,
     onRemoveSubtitleClick: (String) -> Unit,
+    onUndoSubtitleRemoval: () -> Unit,
+    onSaveSubtitleToLibrary: (String) -> Unit,
+    onImportSubtitleFonts: () -> Unit,
+    onImportSubtitleFontDirectory: () -> Unit,
+    onSelectSubtitleDirectory: () -> Unit,
     onBackClick: () -> Unit,
     onPlayInBackgroundClick: () -> Unit,
     isTakingScreenshot: Boolean = false,
@@ -283,11 +292,20 @@ internal fun MediaPlayerScreen(
         shouldShowVolumePanelIfHeadsetIsOn = playerPreferences.shouldShowSystemVolumePanel,
         isVolumeBoostEnabled = playerPreferences.isVolumeBoostEnabled,
     )
+    var menuRouteStack by remember { mutableStateOf<List<MenuRoute>>(emptyList()) }
+    var isSubtitlePreviewing by remember { mutableStateOf(false) }
+    var isAudioEqualizerAdvancedExpanded by remember { mutableStateOf(false) }
+    val menuContentState = rememberSaveableStateHolder()
     player ?: return
+    val subtitlePanelState by subtitlePanelViewModel.state.collectAsStateWithLifecycle()
+    val isSubtitlePickerOpen by subtitlePanelViewModel.pickerOpen.collectAsStateWithLifecycle()
+    val subtitleFontLibrary by subtitlePanelViewModel.fonts.collectAsStateWithLifecycle()
     val isAmbienceModeEnabled = playerPreferences.isAmbienceModeEnabled
     val playbackMarks by viewModel.playbackMarks.collectAsStateWithLifecycle()
     val onlineSubtitleSearch by viewModel.onlineSubtitleSearch.collectAsStateWithLifecycle()
+    val pendingSubtitleExportUri by viewModel.pendingSubtitleExportUri.collectAsStateWithLifecycle()
     val metadataState = rememberMetadataState(player)
+    val videoTracksState = rememberTracksState(player, C.TRACK_TYPE_VIDEO)
     val subtitleTracksState = rememberTracksState(player, C.TRACK_TYPE_TEXT)
     val selectedSubtitleId = subtitleTracksState.tracks
         .firstOrNull { it.isSelected }
@@ -312,9 +330,25 @@ internal fun MediaPlayerScreen(
         isSeekGestureEnabled = playerPreferences.shouldUseSeekControls,
         isSeekPreviewFrameEnabled = playerPreferences.isSeekPreviewFrameEnabled,
     )
+    val abLoopState = viewModel.abLoopState
+    DisposableEffect(abLoopState, seekGestureState) {
+        abLoopState.updateSeekingProvider { seekGestureState.isSeeking }
+        onDispose {
+            abLoopState.updateSeekingProvider { false }
+            abLoopState.updateDraggingHandle(false)
+        }
+    }
+    LaunchedEffect(abLoopState.feedbackSequence) {
+        if (abLoopState.feedback == null) return@LaunchedEffect
+        delay(AB_LOOP_FEEDBACK_DURATION_MS)
+        abLoopState.clearFeedback()
+    }
     val pictureInPictureState = rememberPictureInPictureState(
         player = player,
-        shouldAutoEnter = playerPreferences.shouldAutoEnterPip && playerPreferences.pictureInPictureMode == PictureInPictureMode.NATIVE,
+        shouldAutoEnter = playerPreferences.shouldAutoEnterPip &&
+            playerPreferences.pictureInPictureMode == PictureInPictureMode.NATIVE &&
+            pendingSubtitleExportUri == null &&
+            !isSubtitlePickerOpen,
     )
     val videoZoomAndContentScaleState = rememberVideoZoomAndContentScaleState(
         player = player,
@@ -334,9 +368,7 @@ internal fun MediaPlayerScreen(
     )
     val rotationState = rememberRotationState(
         player = player,
-        screenOrientation = playerPreferences.playerScreenOrientation,
-        shouldRememberScreenOrientation = playerPreferences.shouldRememberPlayerScreenOrientation,
-        lastScreenOrientation = playerPreferences.lastPlayerScreenOrientation,
+        preferences = playerPreferences,
         onLastScreenOrientationChange = viewModel::updateLastPlayerScreenOrientation,
     )
     var restoredVolumeMediaItemIndex by remember { mutableIntStateOf(Int.MIN_VALUE) }
@@ -344,6 +376,64 @@ internal fun MediaPlayerScreen(
     var pendingRestoredVolumePercentage by remember { mutableStateOf<Int?>(null) }
     var chapterSwitchFeedback by remember { mutableStateOf<VideoChapter?>(null) }
     val errorState = rememberErrorState(player = player)
+    val castState by viewModel.castSessionManager.state.collectAsStateWithLifecycle()
+    var pendingCastSeekPosition by remember { mutableStateOf<Long?>(null) }
+    var lastPushedCastMediaId by remember { mutableStateOf<String?>(null) }
+
+    fun currentCastMediaSource(): CastMediaSource? {
+        val mediaItem = player.currentMediaItem ?: return null
+        val uri = mediaItem.localConfiguration?.uri ?: mediaItem.requestMetadata.mediaUri ?: return null
+        val title = metadataState.title?.takeIf { it.isNotBlank() }
+            ?: mediaItem.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment
+            ?: "Video"
+        return CastMediaSource(
+            uri = uri,
+            title = title,
+            mimeType = mediaItem.localConfiguration?.mimeType,
+            durationMs = mediaPresentationState.duration.coerceAtLeast(0L),
+        )
+    }
+
+    fun disconnectCastAndResumeLocal() {
+        val resumePositionMs = viewModel.castSessionManager.disconnect()
+        pendingCastSeekPosition = null
+        lastPushedCastMediaId = null
+        if (resumePositionMs > 0L) {
+            player.seekToRequestedPosition(resumePositionMs)
+        }
+        player.play()
+        controlsVisibilityState.showControls()
+    }
+
+    LaunchedEffect(castState.isRemoteControlled) {
+        if (castState.isRemoteControlled && player.isPlaying) {
+            player.pause()
+        }
+        if (castState.isCastingActive) {
+            lastPushedCastMediaId = player.currentMediaItem?.mediaId
+            if (menuRouteStack.lastOrNull() == MenuRoute.Cast) {
+                isSubtitlePreviewing = false
+                menuRouteStack = emptyList()
+                controlsVisibilityState.showControls()
+            }
+        }
+    }
+
+    LaunchedEffect(castState.isCastingActive, player.currentMediaItem?.mediaId) {
+        if (!castState.isCastingActive) return@LaunchedEffect
+        val mediaId = player.currentMediaItem?.mediaId ?: return@LaunchedEffect
+        if (lastPushedCastMediaId == null) {
+            lastPushedCastMediaId = mediaId
+            return@LaunchedEffect
+        }
+        if (mediaId != lastPushedCastMediaId) {
+            lastPushedCastMediaId = mediaId
+            currentCastMediaSource()?.let { source ->
+                viewModel.castSessionManager.pushMedia(source, startPositionMs = 0L)
+            }
+        }
+    }
 
     LaunchedEffect(chapterSwitchFeedback) {
         if (chapterSwitchFeedback == null) return@LaunchedEffect
@@ -413,10 +503,14 @@ internal fun MediaPlayerScreen(
         }
     }
 
+    var lastSavedBrightness by remember { mutableStateOf<Float?>(null) }
+
     LaunchedEffect(brightnessState.currentBrightness) {
-        if (playerPreferences.shouldRememberPlayerBrightness) {
-            viewModel.updatePlayerBrightness(brightnessState.currentBrightness)
-        }
+        if (!playerPreferences.shouldRememberPlayerBrightness) return@LaunchedEffect
+        if (lastSavedBrightness == brightnessState.currentBrightness) return@LaunchedEffect
+        delay(GESTURE_PREFERENCE_SAVE_DEBOUNCE_MS)
+        lastSavedBrightness = brightnessState.currentBrightness
+        viewModel.updatePlayerBrightness(brightnessState.currentBrightness)
     }
 
     LaunchedEffect(volumeState.volumePercentage) {
@@ -429,12 +523,34 @@ internal fun MediaPlayerScreen(
         pendingRestoredVolumePercentage = null
         if (lastSavedVolumePercentage == volumeState.volumePercentage) return@LaunchedEffect
 
+        delay(GESTURE_PREFERENCE_SAVE_DEBOUNCE_MS)
         lastSavedVolumePercentage = volumeState.volumePercentage
         viewModel.updatePlayerVolume(volumeState.volumePercentage)
     }
 
-    val floatingPanelState = rememberFloatingPlayerPanelState()
-    var menuRouteStack by remember { mutableStateOf<List<MenuRoute>>(emptyList()) }
+    val latestShouldRememberBrightness by rememberUpdatedState(playerPreferences.shouldRememberPlayerBrightness)
+    val latestShouldRememberVolume by rememberUpdatedState(playerPreferences.shouldRememberPlayerVolume)
+    DisposableEffect(brightnessState, volumeState) {
+        onDispose {
+            // 销毁时直接读取最新状态对象，避免同帧手势未重组导致写回旧值。
+            val finalBrightness = brightnessState.currentBrightness
+            if (latestShouldRememberBrightness && lastSavedBrightness != finalBrightness) {
+                lastSavedBrightness = finalBrightness
+                viewModel.updatePlayerBrightness(finalBrightness)
+            }
+            val finalVolume = volumeState.volumePercentage
+            if (
+                latestShouldRememberVolume &&
+                pendingRestoredVolumePercentage != finalVolume &&
+                lastSavedVolumePercentage != finalVolume
+            ) {
+                lastSavedVolumePercentage = finalVolume
+                viewModel.updatePlayerVolume(finalVolume)
+            }
+        }
+    }
+
+    val floatingPanelState = viewModel.floatingPanelState
     val playlistState = rememberPlaylistState(player)
     var currentVideoInfo by remember { mutableStateOf<Video?>(null) }
     val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
@@ -449,7 +565,10 @@ internal fun MediaPlayerScreen(
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     val shouldShowPlayerTitle = !isPortrait
-    val cornerControlsCapacity = playerCornerControlsCapacity(isPortrait = isPortrait)
+    val cornerControlsCapacity = playerCornerControlsCapacity(
+        isPortrait = isPortrait,
+        controlsLayout = playerPreferences.controlsLayout,
+    )
     val sleepTimerState = rememberSleepTimerState(player = player)
     var shouldShowOverlay by remember { mutableStateOf(false) }
     var shouldAttachActivityVideoOutput by remember { mutableStateOf(true) }
@@ -469,8 +588,13 @@ internal fun MediaPlayerScreen(
         viewModel.updateSubtitleStyle(preferences)
     }
     fun openOverlayPanel(target: MenuRoute) {
+        isSubtitlePreviewing = false
         controlsVisibilityState.hideControls()
-        menuRouteStack = listOf(target)
+        menuRouteStack = if (target == MenuRoute.Subtitle || target == MenuRoute.SubtitlePreferences(SubtitleSettingsPage.STYLE)) {
+            listOf(MenuRoute.Root, target)
+        } else {
+            listOf(target)
+        }
     }
     val showVideoFilters = {
         if (metadataState.isVideoEffectsAvailable) {
@@ -524,6 +648,7 @@ internal fun MediaPlayerScreen(
         }
     }
     fun dismissOverlay() {
+        isSubtitlePreviewing = false
         menuRouteStack = emptyList()
     }
     fun seekToPlaybackMark(mark: PlaybackMark) {
@@ -557,6 +682,10 @@ internal fun MediaPlayerScreen(
     }
 
     fun setMuted(isMuted: Boolean) {
+        if (castState.isCastingActive) {
+            viewModel.castSessionManager.setTvMuted(isMuted)
+            return
+        }
         if (volumeState.isMuted == isMuted) return
 
         volumeState.toggleMute()
@@ -586,6 +715,7 @@ internal fun MediaPlayerScreen(
 
     fun popMenuRoute() {
         if (menuRouteStack.size > 1) {
+            menuContentState.removeState(menuRouteStack.last().toString())
             menuRouteStack = menuRouteStack.dropLast(1)
         } else {
             menuRouteStack = emptyList()
@@ -601,38 +731,143 @@ internal fun MediaPlayerScreen(
         menuRouteStack = menuRouteStack + target
     }
 
+    fun openAbLoop() {
+        if (castState.isCastingActive) return
+        if (!abLoopState.isActive) {
+            abLoopState.activate(
+                durationMs = mediaPresentationState.duration,
+                currentPositionMs = mediaPresentationState.position,
+            )
+        }
+        if (abLoopState.isActive) {
+            controlsVisibilityState.showControls()
+        }
+    }
+
+    fun toggleAbLoop() {
+        if (castState.isCastingActive) return
+        if (abLoopState.isActive) {
+            abLoopState.deactivate()
+        } else {
+            openAbLoop()
+        }
+    }
+
     val controlBindings = playerControlBindings(
         isPipSupported = pictureInPictureState.isPipSupported,
         isTakingScreenshot = isTakingScreenshot,
         hasChapters = chaptersState.chapters.isNotEmpty(),
+        isCastingActive = castState.isCastingActive,
+        isCastConnecting = castState.isConnecting,
+        isAbLoopActive = abLoopState.isActive,
         onRotate = { rotationState.rotate() },
         onPictureInPicture = ::enterPictureInPicture,
         onScreenshot = onScreenshotClick,
         onPlayInBackground = onPlayInBackgroundClick,
         onToggleControlsLock = { setControlsLocked(!controlsVisibilityState.isControlsLocked) },
+        onToggleAbLoop = ::toggleAbLoop,
     )
     var longPressOverlayAnimationStep by remember { mutableIntStateOf(0) }
+    val inputHintsState = remember { PlayerInputHintsState() }
+    var isShortcutsOverlayVisible by remember { mutableStateOf(false) }
+    var shouldRequestInitialControlFocus by remember { mutableStateOf(false) }
+    var keyboardFeedbackMessage by remember { mutableStateOf<String?>(null) }
+    var keyboardFeedbackTick by remember { mutableIntStateOf(0) }
+    val mutedLabel = stringResource(coreUiR.string.player_muted_indicator)
+    val unmutedLabel = stringResource(coreUiR.string.player_unmuted_indicator)
+
+    fun showKeyboardFeedback(message: String) {
+        keyboardFeedbackMessage = message
+        keyboardFeedbackTick++
+    }
+
+    LaunchedEffect(keyboardFeedbackTick) {
+        if (keyboardFeedbackMessage == null) return@LaunchedEffect
+        delay(1200)
+        keyboardFeedbackMessage = null
+    }
+
+    LaunchedEffect(
+        controlsVisibilityState.isControlsVisible,
+        shouldRequestInitialControlFocus,
+        controlsVisibilityState.isControlsLocked,
+        menuRouteStack.isEmpty(),
+    ) {
+        if (
+            shouldRequestInitialControlFocus &&
+            controlsVisibilityState.isControlsVisible &&
+            !controlsVisibilityState.isControlsLocked &&
+            menuRouteStack.isEmpty()
+        ) {
+            withFrameNanos {}
+            runCatching { inputHintsState.primaryPlayFocusRequester.requestFocus() }
+            shouldRequestInitialControlFocus = false
+        }
+    }
+
+    LaunchedEffect(
+        controlsVisibilityState.isUnlockButtonVisible,
+        inputHintsState.isKeyboardOrRemoteMode,
+    ) {
+        if (controlsVisibilityState.isUnlockButtonVisible && inputHintsState.isKeyboardOrRemoteMode) {
+            withFrameNanos {}
+            runCatching { inputHintsState.unlockFocusRequester.requestFocus() }
+        }
+    }
+
     val keyboardInteractionEnabledState = rememberUpdatedState(
         menuRouteStack.isEmpty() &&
             !controlsVisibilityState.isControlsLocked,
     )
+    val currentShortcutsVisibleState = rememberUpdatedState(isShortcutsOverlayVisible)
     val seekIncrementState = rememberUpdatedState(playerPreferences.seekIncrement.seconds.inWholeMilliseconds)
     val currentPlayerState = rememberUpdatedState(player)
+    val currentCastState = rememberUpdatedState(castState)
     val currentTapGestureState = rememberUpdatedState(tapGestureState)
     val currentControlsVisibilityState = rememberUpdatedState(controlsVisibilityState)
     val playbackParametersState = rememberPlaybackParametersState(player)
     val currentPlaybackParametersState = rememberUpdatedState(playbackParametersState)
+    val currentVolumeState = rememberUpdatedState(volumeState)
+    val currentMutedLabel = rememberUpdatedState(mutedLabel)
+    val currentUnmutedLabel = rememberUpdatedState(unmutedLabel)
     val keyboardController = remember {
         PlayerKeyboardController(
-            onSeekBackward = {
-                Logger.debug(TAG, "Keyboard seek: offsetMs=${-seekIncrementState.value}")
-                currentPlayerState.value.seekByRequestedOffset(-seekIncrementState.value)
+            isControlsVisible = { currentControlsVisibilityState.value.isControlsVisible },
+            isShortcutsOverlayVisible = { currentShortcutsVisibleState.value },
+            onShowControlsForFocus = {
+                inputHintsState.markKeyboardOrRemoteActive()
+                shouldRequestInitialControlFocus = true
                 currentControlsVisibilityState.value.showControls()
             },
+            onHideControls = {
+                currentControlsVisibilityState.value.hideControls()
+            },
+            onKeepControlsVisible = {
+                currentControlsVisibilityState.value.showControls()
+            },
+            onSeekBackward = {
+                val seconds = (seekIncrementState.value / 1000L).coerceAtLeast(1L)
+                if (currentCastState.value.isCastingActive) {
+                    val targetMs = (currentCastState.value.positionMs - seekIncrementState.value).coerceAtLeast(0L)
+                    viewModel.castSessionManager.seekTo(targetMs)
+                    showKeyboardFeedback("-${seconds}s")
+                    return@PlayerKeyboardController
+                }
+                Logger.debug(TAG, "Keyboard seek: offsetMs=${-seekIncrementState.value}")
+                currentPlayerState.value.seekByRequestedOffset(-seekIncrementState.value)
+                showKeyboardFeedback("-${seconds}s")
+            },
             onSeekForward = {
+                val seconds = (seekIncrementState.value / 1000L).coerceAtLeast(1L)
+                if (currentCastState.value.isCastingActive) {
+                    val targetMs = currentCastState.value.positionMs + seekIncrementState.value
+                    viewModel.castSessionManager.seekTo(targetMs)
+                    showKeyboardFeedback("+${seconds}s")
+                    return@PlayerKeyboardController
+                }
                 Logger.debug(TAG, "Keyboard seek: offsetMs=${seekIncrementState.value}")
                 currentPlayerState.value.seekByRequestedOffset(seekIncrementState.value)
-                currentControlsVisibilityState.value.showControls()
+                showKeyboardFeedback("+${seconds}s")
             },
             onUpKey = {
                 handleVerticalDirectionKey(
@@ -650,7 +885,23 @@ internal fun MediaPlayerScreen(
                     context = context,
                 )
             },
+            onToggleMute = {
+                if (currentCastState.value.isCastingActive) {
+                    val nextMuted = !currentCastState.value.isTvMuted
+                    viewModel.castSessionManager.setTvMuted(nextMuted)
+                    showKeyboardFeedback(if (nextMuted) currentMutedLabel.value else currentUnmutedLabel.value)
+                    return@PlayerKeyboardController
+                }
+                currentVolumeState.value.toggleMute()
+                val nowMuted = currentVolumeState.value.isMuted
+                showKeyboardFeedback(if (nowMuted) currentMutedLabel.value else currentUnmutedLabel.value)
+            },
             onTogglePlayPause = {
+                if (currentCastState.value.isCastingActive) {
+                    viewModel.castSessionManager.togglePlayPause()
+                    currentControlsVisibilityState.value.showControls()
+                    return@PlayerKeyboardController
+                }
                 if (currentPlayerState.value.isPlaying) {
                     currentPlayerState.value.pause()
                 } else {
@@ -658,7 +909,62 @@ internal fun MediaPlayerScreen(
                 }
                 currentControlsVisibilityState.value.showControls()
             },
+            onPlay = {
+                if (currentCastState.value.isCastingActive) {
+                    if (currentCastState.value.transportState != CastTransportState.PLAYING) {
+                        viewModel.castSessionManager.togglePlayPause()
+                    }
+                } else {
+                    currentPlayerState.value.play()
+                }
+                currentControlsVisibilityState.value.showControls()
+            },
+            onPause = {
+                if (currentCastState.value.isCastingActive) {
+                    if (currentCastState.value.transportState == CastTransportState.PLAYING) {
+                        viewModel.castSessionManager.togglePlayPause()
+                    }
+                } else {
+                    currentPlayerState.value.pause()
+                }
+                currentControlsVisibilityState.value.showControls()
+            },
+            onSeekPrevious = {
+                if (currentPlayerState.value.hasPreviousMediaItem()) {
+                    currentPlayerState.value.seekToPrevious()
+                    currentControlsVisibilityState.value.showControls()
+                }
+            },
+            onSeekNext = {
+                if (currentPlayerState.value.hasNextMediaItem()) {
+                    currentPlayerState.value.seekToNext()
+                    currentControlsVisibilityState.value.showControls()
+                }
+            },
+            onOpenMenu = {
+                currentControlsVisibilityState.value.hideControls()
+                menuRouteStack = listOf(MenuRoute.Root)
+            },
+            onOpenVideoInfo = {
+                openOverlayPanel(MenuRoute.VideoInfo)
+            },
+            onOpenSubtitles = {
+                openOverlayPanel(MenuRoute.Subtitle)
+            },
+            onOpenAudioTracks = {
+                openOverlayPanel(MenuRoute.Audio)
+            },
+            onToggleLock = {
+                setControlsLocked(!currentControlsVisibilityState.value.isControlsLocked)
+            },
+            onToggleShortcutsOverlay = {
+                isShortcutsOverlayVisible = !isShortcutsOverlayVisible
+            },
+            onDismissShortcutsOverlay = {
+                isShortcutsOverlayVisible = false
+            },
             onStartTemporarySpeed = {
+                if (currentCastState.value.isCastingActive) return@PlayerKeyboardController false
                 val didStart = currentTapGestureState.value.handleKeyboardLongPress()
                 if (didStart) {
                     currentControlsVisibilityState.value.hideControls()
@@ -670,19 +976,47 @@ internal fun MediaPlayerScreen(
             },
         )
     }
-    val isTv = isTvDevice()
-    val controlsFocusRequester = remember { FocusRequester() }
-    val controlsHaveFocus = remember { mutableStateOf(false) }
-    // TV：控制栏出现时把焦点拉入控制栏，交由焦点系统做 DPAD 导航与确认
-    LaunchedEffect(controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked && isTv) {
-        if (controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked && isTv) {
-            controlsFocusRequester.requestFocus()
-        }
-    }
     val keyboardEventHandler: (KeyEvent) -> Boolean = keyboardHandler@{ event ->
-        if (!keyboardInteractionEnabledState.value) return@keyboardHandler false
-        // TV：控制栏可见且焦点已在控制栏内时，不吞键，交还焦点系统导航/确认
-        if (isTv && controlsVisibilityState.isControlsVisible && controlsHaveFocus.value) {
+        if (event.action == KeyEvent.ACTION_DOWN && isRemoteOrKeyboardNavKey(event.keyCode)) {
+            inputHintsState.markKeyboardOrRemoteActive()
+        }
+        if (currentCastState.value.isCastingActive && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    viewModel.castSessionManager.stepTvVolume(CAST_VOLUME_STEP)
+                    return@keyboardHandler true
+                }
+
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    viewModel.castSessionManager.stepTvVolume(-CAST_VOLUME_STEP)
+                    return@keyboardHandler true
+                }
+
+                KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    viewModel.castSessionManager.toggleTvMuted()
+                    return@keyboardHandler true
+                }
+            }
+        }
+        if (!keyboardInteractionEnabledState.value) {
+            if (isShortcutsOverlayVisible) {
+                return@keyboardHandler keyboardController.handleKeyEvent(event)
+            }
+            if (controlsVisibilityState.isControlsLocked) {
+                if (event.keyCode == KeyEvent.KEYCODE_L && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    setControlsLocked(false)
+                    return@keyboardHandler true
+                }
+                val isConfirmKey = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (isConfirmKey && !controlsVisibilityState.isUnlockButtonVisible) {
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                        controlsVisibilityState.showUnlockButton(4.seconds)
+                    }
+                    return@keyboardHandler true
+                }
+            }
             return@keyboardHandler false
         }
         keyboardController.handleKeyEvent(event)
@@ -799,6 +1133,15 @@ internal fun MediaPlayerScreen(
             PlayerDebugCommandBridge.ACTION_SHOW_AUDIO -> openOverlayPanel(MenuRoute.Audio)
 
             PlayerDebugCommandBridge.ACTION_SHOW_SUBTITLE -> openOverlayPanel(MenuRoute.Subtitle)
+            PlayerDebugCommandBridge.ACTION_SHOW_SUBTITLE_STYLE -> openOverlayPanel(MenuRoute.SubtitlePreferences(SubtitleSettingsPage.STYLE))
+
+            PlayerDebugCommandBridge.ACTION_SUBTITLE_SAVE -> {
+                val index = extras?.getString("value")?.toIntOrNull() ?: return false
+                val track = subtitleTracksState.tracks.getOrNull(index) ?: return false
+                val subtitleId = track.externalSubtitleId(subtitleTracksState.addedSubtitleIds) ?: return false
+                if (subtitleId !in subtitleTracksState.addedSubtitleIds) return false
+                onSaveSubtitleClick(subtitleId)
+            }
 
             PlayerDebugCommandBridge.ACTION_LOCK -> {
                 controlsVisibilityState.showControls()
@@ -917,6 +1260,94 @@ internal fun MediaPlayerScreen(
                 extras?.putString("value", floatingPanelState.debugSnapshot())
             }
 
+            PlayerDebugCommandBridge.ACTION_SHOW_CAST -> openOverlayPanel(MenuRoute.Cast)
+
+            PlayerDebugCommandBridge.ACTION_CAST_CONNECT -> {
+                val address = extras?.getString("value").orEmpty()
+                val source = currentCastMediaSource() ?: return false
+                val startPositionMs = mediaPresentationState.position.coerceAtLeast(0L)
+                viewModel.castSessionManager.connectToManualAddress(address, source, startPositionMs)
+                dismissOverlay()
+                controlsVisibilityState.showControls()
+                extras?.putString("value", viewModel.castSessionManager.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_CAST_DISCONNECT -> {
+                disconnectCastAndResumeLocal()
+                extras?.putString("value", viewModel.castSessionManager.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_CAST_STATE -> {
+                extras?.putString("value", viewModel.castSessionManager.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_CAST_VOLUME -> {
+                val targetVolume = extras?.getString("value")?.toIntOrNull() ?: return false
+                viewModel.castSessionManager.setTvVolume(targetVolume)
+                extras?.putString("value", viewModel.castSessionManager.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_AB_LOOP_ENABLE -> {
+                if (castState.isCastingActive) return false
+                val didEnable = abLoopState.activate(
+                    durationMs = mediaPresentationState.duration,
+                    currentPositionMs = mediaPresentationState.position,
+                )
+                if (!didEnable) return false
+                dismissOverlay()
+                controlsVisibilityState.showControls()
+                extras?.putString("value", abLoopState.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_AB_LOOP_DISABLE -> {
+                abLoopState.deactivate()
+                extras?.putString("value", abLoopState.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_AB_LOOP_SET -> {
+                if (castState.isCastingActive) return false
+                val raw = extras?.getString("value") ?: return false
+                val params = mutableMapOf<String, String>()
+                for (entry in raw.split(",")) {
+                    val parts = entry.split("=", limit = 2)
+                    if (parts.size != 2) return false
+                    val key = parts[0].trim().lowercase()
+                    if (key !in setOf("start", "end", "collapsed") || key in params) return false
+                    params[key] = parts[1].trim()
+                }
+                val targetStart = params["start"]?.let { it.toLongOrNull() ?: return false } ?: abLoopState.startMs
+                val targetEnd = params["end"]?.let { it.toLongOrNull() ?: return false } ?: abLoopState.endMs
+                val isTargetCollapsed = params["collapsed"]?.let { it.toBooleanStrictOrNull() ?: return false }
+                if (targetStart < 0L || targetEnd <= targetStart) return false
+                val didSet = abLoopState.setRange(
+                    newStartMs = targetStart,
+                    newEndMs = targetEnd,
+                    durationMs = mediaPresentationState.duration,
+                    isCollapsed = isTargetCollapsed,
+                )
+                if (!didSet) return false
+                dismissOverlay()
+                controlsVisibilityState.showControls()
+                extras?.putString("value", abLoopState.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_AB_LOOP_STATE -> {
+                extras?.putString("value", abLoopState.debugSnapshot())
+            }
+
+            PlayerDebugCommandBridge.ACTION_AB_LOOP_COLLAPSE -> {
+                if (!abLoopState.isActive) return false
+                val isTargetCollapsed = extras?.getString("value")?.let { it.trim().toBooleanStrictOrNull() ?: return false }
+                    ?: !abLoopState.isCollapsed
+                if (isTargetCollapsed) {
+                    abLoopState.confirm()
+                } else {
+                    abLoopState.updateCollapsed(false)
+                }
+                controlsVisibilityState.showControls()
+                extras?.putString("value", abLoopState.debugSnapshot())
+            }
+
             else -> return false
         }
         return true
@@ -928,10 +1359,80 @@ internal fun MediaPlayerScreen(
         onDispose { PlayerDebugCommandBridge.clearHandler(token) }
     }
 
+    val isCenteredLayout = playerPreferences.controlsLayout.isCentered
+    val isBufferingVisible = mediaPresentationState.isBuffering && mediaPresentationState.hasRenderedFirstFrame
+    val hasMiddleInfoOverlay = seekGestureState.seekAmount != null ||
+        videoZoomAndContentScaleState.isZooming ||
+        videoZoomAndContentScaleState.shouldShowContentScaleIndicator
+    val isCenterGestureActive = tapGestureState.seekMillis != 0L ||
+        volumeAndBrightnessGestureState.activeGesture != null
+    val shouldShowCenteredControls = isCenteredLayout &&
+        !castState.isRemoteControlled &&
+        controlsVisibilityState.isControlsVisible &&
+        !controlsVisibilityState.isControlsLocked &&
+        !controlsVisibilityState.isUnlockButtonVisible &&
+        !hasMiddleInfoOverlay &&
+        !isCenterGestureActive
+
+    val shouldUseFrostedBackdrop = remember(
+        videoTracksState.allTracks,
+        videoTracksState.mediaId,
+        metadataState.title,
+        mediaPresentationState.hasRenderedFirstFrame,
+    ) {
+        isRuntimeShaderSupported() && player.canUseFrostedBackdrop()
+    }
+    val playerBackdrop = if (shouldUseFrostedBackdrop) {
+        rememberLayerBackdrop(backgroundColor = Color.Black)
+    } else {
+        null
+    }
+    val isFrostedBackdropActive = playerBackdrop != null &&
+        (
+            menuRouteStack.isNotEmpty() ||
+                shouldShowCenteredControls ||
+                castState.phase != CastPhase.IDLE ||
+                (abLoopState.isActive && controlsVisibilityState.isControlsVisible) ||
+                abLoopState.feedback != null
+            )
+    var backdropFrameTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(
+        isFrostedBackdropActive,
+        mediaPresentationState.isPlaying,
+        mediaPresentationState.hasRenderedFirstFrame,
+    ) {
+        if (!isFrostedBackdropActive) return@LaunchedEffect
+        backdropFrameTick++
+        if (!mediaPresentationState.isPlaying) return@LaunchedEffect
+        var lastRefreshNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (frameNanos - lastRefreshNanos >= FROSTED_BACKDROP_REFRESH_INTERVAL_NS) {
+                    lastRefreshNanos = frameNanos
+                    backdropFrameTick++
+                }
+            }
+        }
+    }
+
     CompositionLocalProvider(
         LocalControlsVisibilityState provides controlsVisibilityState,
+        LocalPlayerBackdrop provides playerBackdrop,
+        LocalPlayerInputHintsState provides inputHintsState,
     ) {
-        Box(modifier = modifier) {
+        Box(
+            modifier = modifier.pointerInput(Unit) {
+                // 任意触摸立即退出键盘/遥控提示态，不消费事件以保留原有手势。
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press) {
+                            inputHintsState.markPointerTouch()
+                        }
+                    }
+                }
+            },
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -950,69 +1451,111 @@ internal fun MediaPlayerScreen(
                         ?.let { with(LocalDensity.current) { it.toDp() } }
                         ?: 0.dp,
                 ) + 16.dp
-                val shouldRenderAmbienceBackground = isAmbienceModeEnabled && player.canUseTextureViewForAmbience()
-                if (shouldRenderAmbienceBackground) {
-                    val ambienceMediaKey = player.currentAmbienceMediaKey()
-                    AmbienceBackground(
-                        mediaKey = ambienceMediaKey,
-                        videoViewRect = pictureInPictureState.videoViewRect,
-                        hasRenderedFirstFrame = mediaPresentationState.hasRenderedFirstFrame,
-                        isPlaying = mediaPresentationState.isPlaying,
-                        isBuffering = mediaPresentationState.isBuffering,
-                        isSeeking = seekGestureState.isSeeking,
-                        positionMs = mediaPresentationState.position,
-                        cachedFrameBitmap = viewModel.ambienceFrameFor(ambienceMediaKey)
-                            ?: viewModel.latestAmbienceFrame(),
-                        onFrameCaptured = viewModel::updateAmbienceFrame,
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (playerBackdrop != null) {
+                                Modifier
+                                    .layerBackdrop(playerBackdrop)
+                                    .drawBehind {
+                                        // 仅在磨砂浮层展示时读取帧计数，驱动实时背景图层重录。
+                                        if (backdropFrameTick < 0) return@drawBehind
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    val shouldRenderAmbienceBackground = isAmbienceModeEnabled && player.canUseTextureViewForAmbience()
+                    if (shouldRenderAmbienceBackground) {
+                        val ambienceMediaKey = player.currentAmbienceMediaKey()
+                        AmbienceBackground(
+                            player = player,
+                            mediaKey = ambienceMediaKey,
+                            videoOutputGeneration = videoOutputGeneration,
+                            decoderPriority = playerPreferences.decoderPriority,
+                            shouldApplyVideoFilters = playerPreferences.shouldApplyVideoFilters,
+                            videoViewRect = pictureInPictureState.videoViewRect,
+                            hasRenderedFirstFrame = mediaPresentationState.hasRenderedFirstFrame,
+                            isPlaying = mediaPresentationState.isPlaying,
+                            isBuffering = mediaPresentationState.isBuffering,
+                            isSeeking = seekGestureState.isSeeking,
+                            positionMsProvider = { mediaPresentationState.position },
+                            cachedFrameBitmap = viewModel.ambienceFrameFor(ambienceMediaKey)
+                                ?: viewModel.latestAmbienceFrame(),
+                            onFrameCaptured = viewModel::updateAmbienceFrame,
+                        )
+                    }
+
+                    PlayerContentFrame(
+                        player = player,
+                        videoOutputGeneration = videoOutputGeneration,
+                        pictureInPictureState = pictureInPictureState,
+                        controlsVisibilityState = controlsVisibilityState,
+                        tapGestureState = tapGestureState,
+                        seekGestureState = seekGestureState,
+                        videoZoomAndContentScaleState = videoZoomAndContentScaleState,
+                        volumeAndBrightnessGestureState = volumeAndBrightnessGestureState,
+                        subtitleConfiguration = SubtitleConfiguration(
+                            shouldUseSystemCaptionStyle = activePlayerPreferences.shouldUseSystemCaptionStyle,
+                            shouldShowBackground = activePlayerPreferences.shouldShowSubtitleBackground,
+                            font = activePlayerPreferences.subtitleFont,
+                            textSize = activePlayerPreferences.subtitleTextSize,
+                            shouldUseBoldText = activePlayerPreferences.shouldUseBoldSubtitleText,
+                            color = activePlayerPreferences.subtitleColor,
+                            edgeStyle = activePlayerPreferences.subtitleEdgeStyle,
+                            outlineThickness = activePlayerPreferences.subtitleOutlineThickness,
+                            shadowStrength = activePlayerPreferences.subtitleShadowStrength,
+                            bottomPaddingFraction = activePlayerPreferences.subtitleBottomPaddingFraction,
+                            shouldApplyEmbeddedStyles = activePlayerPreferences.shouldApplyEmbeddedStyles,
+                            subtitleScale = activePlayerPreferences.subtitleScale,
+                            externalSubtitleFontSource = externalSubtitleFontSource,
+                        ),
+                        shouldAttachVideoOutput = shouldAttachActivityVideoOutput,
+                        shouldUseTextureView = isVideoMirrored || shouldUseFrostedBackdrop,
+                        isVideoMirrored = isVideoMirrored,
+                        isChapterSwipeEnabled = chaptersState.chapters.size > 1,
+                        onChapterSwipe = { direction -> switchChapter(direction) },
                     )
+
+                    AnimatedVisibility(
+                        visible = shouldShowControlsScrim,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Color.Black.copy(alpha = CONTROLS_SCRIM_ALPHA),
+                                ),
+                        )
+                    }
                 }
 
-                PlayerContentFrame(
-                    player = player,
-                    pictureInPictureState = pictureInPictureState,
-                    controlsVisibilityState = controlsVisibilityState,
-                    tapGestureState = tapGestureState,
-                    seekGestureState = seekGestureState,
-                    videoZoomAndContentScaleState = videoZoomAndContentScaleState,
-                    volumeAndBrightnessGestureState = volumeAndBrightnessGestureState,
-                    subtitleConfiguration = SubtitleConfiguration(
-                        shouldUseSystemCaptionStyle = activePlayerPreferences.shouldUseSystemCaptionStyle,
-                        shouldShowBackground = activePlayerPreferences.shouldShowSubtitleBackground,
-                        font = activePlayerPreferences.subtitleFont,
-                        textSize = activePlayerPreferences.subtitleTextSize,
-                        shouldUseBoldText = activePlayerPreferences.shouldUseBoldSubtitleText,
-                        color = activePlayerPreferences.subtitleColor,
-                        edgeStyle = activePlayerPreferences.subtitleEdgeStyle,
-                        outlineThickness = activePlayerPreferences.subtitleOutlineThickness,
-                        shadowStrength = activePlayerPreferences.subtitleShadowStrength,
-                        bottomPaddingFraction = activePlayerPreferences.subtitleBottomPaddingFraction,
-                        shouldApplyEmbeddedStyles = activePlayerPreferences.shouldApplyEmbeddedStyles,
-                        subtitleScale = activePlayerPreferences.subtitleScale,
-                        externalSubtitleFontSource = externalSubtitleFontSource,
-                    ),
-                    decoderPriority = playerPreferences.decoderPriority,
-                    shouldAttachVideoOutput = shouldAttachActivityVideoOutput,
-                    shouldUseTextureView = isVideoMirrored,
-                    isVideoMirrored = isVideoMirrored,
-                    isChapterSwipeEnabled = chaptersState.chapters.size > 1,
-                    onChapterSwipe = { direction -> switchChapter(direction) },
-                )
-
                 AnimatedVisibility(
-                    visible = shouldShowControlsScrim,
+                    visible = menuRouteStack.isEmpty(),
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Color.Black.copy(alpha = 0.3f),
-                            ),
+                    CastStageOverlay(
+                        castState = castState,
+                        shouldShowPlayPauseAction = playerPreferences.controlsLayout.isCentered,
+                        onTogglePlayPause = viewModel.castSessionManager::togglePlayPause,
+                        onVolumeDown = { viewModel.castSessionManager.stepTvVolume(-CAST_VOLUME_STEP) },
+                        onVolumeUp = { viewModel.castSessionManager.stepTvVolume(CAST_VOLUME_STEP) },
+                        onSwitchDevice = { openOverlayPanel(MenuRoute.Cast) },
+                        onDisconnect = ::disconnectCastAndResumeLocal,
+                        onRetry = {
+                            currentCastMediaSource()?.let { source ->
+                                viewModel.castSessionManager.retryConnection(source)
+                            }
+                        },
                     )
                 }
 
-                if (mediaPresentationState.isBuffering && mediaPresentationState.hasRenderedFirstFrame) {
+                if (isBufferingVisible && !shouldShowCenteredControls) {
                     CircularProgressIndicator(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -1031,6 +1574,19 @@ internal fun MediaPlayerScreen(
                 ) {
                     chapterSwitchFeedback?.let { chapter ->
                         ChapterSwitchIndicator(chapter = chapter)
+                    }
+                }
+
+                AnimatedVisibility(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = longPressOverlayTopPadding),
+                    visible = chapterSwitchFeedback == null && longPressOverlayUiState == null && abLoopState.feedback != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    abLoopState.feedback?.let { feedback ->
+                        AbLoopFeedbackIndicator(feedback = feedback)
                     }
                 }
 
@@ -1057,7 +1613,6 @@ internal fun MediaPlayerScreen(
                     )
                 } else {
                     PlayerControlsView(
-                        onControlsFocusChanged = { controlsHaveFocus.value = it },
                         topView = {
                             AnimatedVisibility(
                                 visible = controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked,
@@ -1079,12 +1634,42 @@ internal fun MediaPlayerScreen(
                             }
                         },
                         middleView = {
+                            AnimatedVisibility(
+                                visible = shouldShowCenteredControls,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                            ) {
+                                ControlsCenterModernView(
+                                    layout = playerPreferences.controlsLayout,
+                                    bufferingStyle = playerPreferences.centeredBufferingStyle,
+                                    isPortrait = isPortrait,
+                                    isPlaying = mediaPresentationState.isPlaying,
+                                    isBuffering = isBufferingVisible,
+                                    hasPrevious = player.hasPreviousMediaItem(),
+                                    hasNext = player.hasNextMediaItem(),
+                                    shouldHideSingleVideoSkipControls = playerPreferences.shouldHideSingleVideoSkipControls,
+                                    onPlayPauseClick = {
+                                        if (player.isPlaying) player.pause() else player.play()
+                                        controlsVisibilityState.showControls()
+                                    },
+                                    onPreviousClick = {
+                                        player.seekToPrevious()
+                                        controlsVisibilityState.showControls()
+                                    },
+                                    onNextClick = {
+                                        player.seekToNext()
+                                        controlsVisibilityState.showControls()
+                                    },
+                                )
+                            }
                             when {
                                 seekGestureState.seekAmount != null -> InfoView(info = "${seekGestureState.seekAmountFormatted}\n[${seekGestureState.seekToPositionFormated}]")
 
                                 videoZoomAndContentScaleState.isZooming -> InfoView(info = "${(videoZoomAndContentScaleState.zoom * 100).toInt()}%")
 
                                 videoZoomAndContentScaleState.shouldShowContentScaleIndicator -> InfoView(info = stringResource(videoZoomAndContentScaleState.videoContentScale.nameRes()))
+
+                                keyboardFeedbackMessage != null -> InfoView(info = keyboardFeedbackMessage.orEmpty())
 
                                 else -> Unit
                             }
@@ -1095,15 +1680,26 @@ internal fun MediaPlayerScreen(
                                 enter = fadeIn(),
                                 exit = fadeOut(),
                             ) {
+                                val isCasting = castState.isCastingActive
+                                val isDisplayedPlaying = if (isCasting) {
+                                    castState.transportState == CastTransportState.PLAYING
+                                } else {
+                                    mediaPresentationState.isPlaying
+                                }
                                 ControlsBottomModernView(
-                                    initialFocusRequester = controlsFocusRequester,
                                     mediaPresentationState = mediaPresentationState,
-                                    pendingSeekPosition = seekGestureState.pendingSeekPosition,
-                                    isPlaying = mediaPresentationState.isPlaying,
+                                    pendingSeekPosition = if (isCasting) pendingCastSeekPosition else seekGestureState.pendingSeekPosition,
+                                    isPlaying = isDisplayedPlaying,
                                     hasPrevious = player.hasPreviousMediaItem(),
                                     hasNext = player.hasNextMediaItem(),
                                     onPlayPauseClick = {
-                                        if (player.isPlaying) player.pause() else player.play()
+                                        if (isCasting) {
+                                            viewModel.castSessionManager.togglePlayPause()
+                                        } else if (player.isPlaying) {
+                                            player.pause()
+                                        } else {
+                                            player.play()
+                                        }
                                     },
                                     onPreviousClick = { player.seekToPrevious() },
                                     onNextClick = { player.seekToNext() },
@@ -1111,52 +1707,71 @@ internal fun MediaPlayerScreen(
                                     bindings = controlBindings,
                                     maxVisibleControls = cornerControlsCapacity.bottomRight,
                                     onOpenPanel = ::openOverlayPanel,
-                                    onSeek = seekGestureState::onSeek,
-                                    onSeekEnd = seekGestureState::onSeekEnd,
+                                    onSeek = { positionMs ->
+                                        if (isCasting) {
+                                            pendingCastSeekPosition = positionMs
+                                        } else {
+                                            seekGestureState.onSeek(positionMs)
+                                        }
+                                    },
+                                    onSeekEnd = {
+                                        if (isCasting) {
+                                            pendingCastSeekPosition?.let { targetMs ->
+                                                viewModel.castSessionManager.seekTo(targetMs)
+                                            }
+                                            pendingCastSeekPosition = null
+                                        } else {
+                                            seekGestureState.onSeekEnd()
+                                        }
+                                    },
+                                    controlsLayout = playerPreferences.controlsLayout,
+                                    centeredBottomTimeStyle = playerPreferences.centeredBottomTimeStyle,
+                                    isPortrait = isPortrait,
+                                    abLoopState = abLoopState,
+                                    positionOverrideMs = castState.positionMs.takeIf { isCasting },
+                                    durationOverrideMs = castState.durationMs.takeIf { isCasting && it > 0L },
+                                    seekStepMs = playerPreferences.seekIncrement.seconds.inWholeMilliseconds,
+                                    onOpenShortcutsOverlay = { isShortcutsOverlayVisible = true },
                                 )
                             }
                         },
                     )
                 }
 
-                val systemBarsPadding = WindowInsets.systemBars.asPaddingValues()
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .displayCutoutPadding()
-                        .padding(systemBarsPadding.copy(top = 0.dp, bottom = 0.dp))
-                        .padding(24.dp),
-                ) {
-                    AnimatedVisibility(
-                        modifier = Modifier.align(Alignment.CenterStart),
-                        visible = volumeAndBrightnessGestureState.activeGesture == VerticalGesture.VOLUME,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        VerticalProgressView(
-                            value = volumeState.volumePercentage,
-                            maxValue = volumeState.maxVolumePercentage,
-                            icon = painterResource(coreUiR.drawable.ic_volume),
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                        visible = volumeAndBrightnessGestureState.activeGesture == VerticalGesture.BRIGHTNESS,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        VerticalProgressView(
-                            value = brightnessState.brightnessPercentage,
-                            icon = painterResource(coreUiR.drawable.ic_brightness),
-                        )
-                    }
-                }
+                VolumeBrightnessOverlay(
+                    style = playerPreferences.volumeBrightnessBarStyle,
+                    activeGesture = volumeAndBrightnessGestureState.activeGesture,
+                    isDragging = volumeAndBrightnessGestureState.isDragging,
+                    volumePercentage = volumeState.volumePercentage,
+                    maxVolumePercentage = volumeState.maxVolumePercentage,
+                    brightnessPercentage = brightnessState.brightnessPercentage,
+                    onDirectDragStart = volumeAndBrightnessGestureState::onDirectDragStart,
+                    onDirectValueChange = volumeAndBrightnessGestureState::onDirectValueChange,
+                    onDirectDragEnd = volumeAndBrightnessGestureState::onDirectDragEnd,
+                )
             }
 
             val currentRoute = menuRouteStack.lastOrNull()
             val canGoBack = menuRouteStack.size > 1
-            if (currentRoute != null) {
+            // HDR 与杜比视界无实时模糊时，在非画面预览类菜单后叠一层柔和压暗，减轻高亮 HDR 视频反光干扰。
+            val shouldShowNonBlurMenuScrim = !shouldUseFrostedBackdrop &&
+                currentRoute != null &&
+                !isSubtitlePreviewing &&
+                currentRoute != MenuRoute.Root &&
+                currentRoute != MenuRoute.VideoFilters &&
+                currentRoute !is MenuRoute.SubtitlePreferences
+            AnimatedVisibility(
+                visible = shouldShowNonBlurMenuScrim,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = NON_BLUR_MENU_SCRIM_ALPHA)),
+                )
+            }
+            if (currentRoute != null && !isSubtitlePreviewing) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -1164,21 +1779,44 @@ internal fun MediaPlayerScreen(
                 )
             }
             val menuPanelTokens = rememberPlayerPanelTokens()
+            val activeSizeTier = currentRoute.panelSizeTier(
+                isAudioEqualizerAdvancedExpanded = isAudioEqualizerAdvancedExpanded,
+                hasOnlineSubtitleResults = onlineSubtitleSearch.results.isNotEmpty(),
+            )
             MenuOverlayView(
-                externalRoute = currentRoute,
-                title = titleForMenuRoute(
-                    route = currentRoute,
-                    playlistItemCount = playlistState.playlist.size,
-                ),
+                externalRoute = currentRoute.takeUnless { isSubtitlePreviewing },
+                title = { route -> route.panelTitle(playlistItemCount = playlistState.playlist.size) },
                 canGoBack = canGoBack,
+                sizeTier = activeSizeTier,
                 panelState = floatingPanelState,
                 onBack = {
                     if (canGoBack) popMenuRoute() else dismissOverlay()
                 },
                 onDismiss = ::dismissOverlay,
-                trailingActions = when (currentRoute) {
-                    MenuRoute.SubtitleSearch -> {
-                        {
+                miniIslandActions = if (currentRoute == MenuRoute.Root) {
+                    {
+                        MiniIslandTwinActions(
+                            onExpandAll = { navigateToMenuRoute(MenuRoute.AllMenu) },
+                            onDismiss = ::dismissOverlay,
+                        )
+                    }
+                } else {
+                    null
+                },
+                trailingActions = { route ->
+                    when (route) {
+                        is MenuRoute.SubtitlePreferences -> if (route.page.isStylePage) {
+                            MiuixIconButton(
+                                modifier = Modifier.testTag("btn_subtitle_preview_screen"),
+                                onClick = {
+                                    controlsVisibilityState.hideControls()
+                                    isSubtitlePreviewing = true
+                                },
+                            ) {
+                                MiuixIcon(AppIcons.Focus, contentDescription = stringResource(coreUiR.string.subtitle_preview_screen), tint = menuPanelTokens.contentColor)
+                            }
+                        }
+                        MenuRoute.SubtitleSearch -> {
                             MiuixIconButton(
                                 modifier = Modifier.testTag("btn_online_subtitle_settings"),
                                 onClick = { navigateToMenuRoute(MenuRoute.SubtitleSearchSettings) },
@@ -1190,9 +1828,7 @@ internal fun MediaPlayerScreen(
                                 )
                             }
                         }
-                    }
-                    MenuRoute.VideoFilters -> {
-                        {
+                        MenuRoute.VideoFilters -> {
                             MiuixIconButton(
                                 modifier = Modifier.testTag("btn_save_video_filter_preset"),
                                 onClick = { isSaveFilterPresetDialogVisible = true },
@@ -1214,208 +1850,303 @@ internal fun MediaPlayerScreen(
                                 )
                             }
                         }
+                        else -> Unit
                     }
-
-                    else -> null
                 },
             ) { route ->
-                when (route) {
-                    MenuRoute.Root -> MenuRootContent(
-                        menuControls = playerPreferences.playerControls(PlayerControlSlot.MENU),
-                        bindings = controlBindings,
-                        onNavigate = ::navigateToMenuRoute,
-                        onDismiss = ::dismissOverlay,
-                    )
+                menuContentState.SaveableStateProvider(route.toString()) {
+                    when (route) {
+                        MenuRoute.Root -> MenuMiniIslandContent(
+                            menuControls = playerPreferences.playerControls(PlayerControlSlot.MENU),
+                            bindings = controlBindings,
+                            onNavigate = ::navigateToMenuRoute,
+                            onDismiss = ::dismissOverlay,
+                        )
 
-                    MenuRoute.Mute -> ToggleOptionSelectorContent(
-                        panelTestTag = "panel_mute_switch",
-                        isEnabled = volumeState.isMuted,
-                        offTestTag = "btn_mute_off",
-                        onTestTag = "btn_mute_on",
-                        onEnabledChanged = ::setMuted,
-                        onDismiss = ::dismissOverlay,
-                    )
+                        MenuRoute.AllMenu -> MenuRootContent(
+                            menuControls = playerPreferences.playerControls(PlayerControlSlot.MENU),
+                            bindings = controlBindings,
+                            onNavigate = ::navigateToMenuRoute,
+                            onDismiss = ::dismissOverlay,
+                        )
 
-                    MenuRoute.AmbienceMode -> ToggleOptionSelectorContent(
-                        panelTestTag = "panel_ambience_mode",
-                        isEnabled = isAmbienceModeEnabled,
-                        offTestTag = "btn_ambience_mode_off",
-                        onTestTag = "btn_ambience_mode_on",
-                        onEnabledChanged = { isEnabled ->
-                            setAmbienceModeEnabled(
-                                isEnabled = isEnabled,
-                                shouldShowControls = false,
+                        MenuRoute.Mute -> ToggleOptionSelectorContent(
+                            panelTestTag = "panel_mute_switch",
+                            isEnabled = if (castState.isCastingActive) castState.isTvMuted else volumeState.isMuted,
+                            offTestTag = "btn_mute_off",
+                            onTestTag = "btn_mute_on",
+                            onEnabledChanged = ::setMuted,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.AmbienceMode -> ToggleOptionSelectorContent(
+                            panelTestTag = "panel_ambience_mode",
+                            isEnabled = isAmbienceModeEnabled,
+                            offTestTag = "btn_ambience_mode_off",
+                            onTestTag = "btn_ambience_mode_on",
+                            onEnabledChanged = { isEnabled ->
+                                setAmbienceModeEnabled(
+                                    isEnabled = isEnabled,
+                                    shouldShowControls = false,
+                                )
+                            },
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.MirrorVideo -> ToggleOptionSelectorContent(
+                            panelTestTag = "panel_mirror_video",
+                            isEnabled = isVideoMirrored,
+                            offTestTag = "btn_mirror_video_off",
+                            onTestTag = "btn_mirror_video_on",
+                            onEnabledChanged = ::setVideoMirrored,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.Audio -> AudioTrackSelectorContent(
+                            player = player,
+                            onSelectAudioTrackClick = onSelectAudioTrackClick,
+                            onRemoveAudioTrackClick = onRemoveAudioTrackClick,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.Subtitle -> SubtitleSelectorContent(
+                            player = player,
+                            subtitleTracksState = subtitleTracksState,
+                            onShowAddSubtitle = { navigateToMenuRoute(MenuRoute.SubtitleAdd) },
+                            onShowSync = { navigateToMenuRoute(MenuRoute.SubtitleSync) },
+                            onShowDirectory = { navigateToMenuRoute(MenuRoute.SubtitlePreferences(SubtitleSettingsPage.DIRECTORY)) },
+                            onShowLoadingSettings = { navigateToMenuRoute(MenuRoute.SubtitlePreferences(SubtitleSettingsPage.LOADING)) },
+                            onShowSubtitleDetails = { subtitleKey ->
+                                subtitleTracksState.mediaId?.let { mediaId ->
+                                    navigateToMenuRoute(MenuRoute.SubtitleDetails(mediaId, subtitleKey))
+                                }
+                            },
+                            preferences = activePlayerPreferences,
+                            canUndoRemoval = subtitlePanelState.removedSubtitle?.mediaId == subtitleTracksState.mediaId && subtitlePanelState.removedSubtitle != null,
+                            onUndoRemoval = onUndoSubtitleRemoval,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.SubtitleAdd -> AddSubtitleContent(
+                            onSelectSubtitleClick = onSelectSubtitleClick,
+                            onAddOnlineSubtitleClick = onAddOnlineSubtitleClick,
+                            onShowSubtitleSearch = { navigateToMenuRoute(MenuRoute.SubtitleSearch) },
+                            onDismiss = ::dismissOverlay,
+                        )
+                        MenuRoute.SubtitleSync -> SubtitleSyncContent(player, subtitleTracksState, ::popMenuRoute)
+                        is MenuRoute.SubtitlePreferences, MenuRoute.SubtitleSearchSettings -> SubtitlePreferencesPanel(
+                            page = (route as? MenuRoute.SubtitlePreferences)?.page ?: SubtitleSettingsPage.SEARCH,
+                            player = player,
+                            tracks = subtitleTracksState,
+                            preferences = activePlayerPreferences,
+                            fonts = subtitleFontLibrary,
+                            fontSource = externalSubtitleFontSource,
+                            state = subtitlePanelState,
+                            panelViewModel = subtitlePanelViewModel,
+                            playerViewModel = viewModel,
+                            onStyleChange = ::updateSubtitleStyle,
+                            onNavigate = { navigateToMenuRoute(MenuRoute.SubtitlePreferences(it)) },
+                            onBack = ::popMenuRoute,
+                            onImportFonts = onImportSubtitleFonts,
+                            onImportFontDirectory = onImportSubtitleFontDirectory,
+                            onSelectDirectory = onSelectSubtitleDirectory,
+                        )
+
+                        is MenuRoute.SubtitleDetails -> SubtitleDetailsContent(
+                            target = route,
+                            tracksState = subtitleTracksState,
+                            externalSubtitleIds = player.externalSubtitleIds(),
+                            onSaveSubtitleClick = onSaveSubtitleClick,
+                            onSaveToLibrary = onSaveSubtitleToLibrary,
+                            isSaving = subtitlePanelState.isBusy,
+                            onRemoveSubtitleClick = onRemoveSubtitleClick,
+                            onUnavailable = {
+                                if (menuRouteStack.lastOrNull() == route) popMenuRoute()
+                            },
+                        )
+
+                        MenuRoute.SubtitleSearch -> OnlineSubtitleSearchContent(
+                            state = onlineSubtitleSearch,
+                            onQueryChange = viewModel::onOnlineSubtitleQueryChange,
+                            onSearch = viewModel::onSearchOnlineSubtitles,
+                            onSelectResult = viewModel::onDownloadOnlineSubtitle,
+                            onCancelDownload = viewModel::onCancelOnlineSubtitleDownload,
+                            onShowSubtitleTracks = { navigateToMenuRoute(MenuRoute.Subtitle) },
+                        )
+
+                        MenuRoute.SubtitleSearchLanguage -> OnlineSubtitleLanguageContent(
+                            selected = onlineSubtitleSearch.preferences.languageFilter,
+                            onSelect = {
+                                viewModel.onOnlineSubtitleLanguageFilterChange(it)
+                                popMenuRoute()
+                            },
+                        )
+
+                        MenuRoute.PlaybackSpeed -> PlaybackSpeedSelectorContent(player = player)
+
+                        MenuRoute.VideoContentScale -> VideoContentScaleSelectorContent(
+                            videoContentScale = videoZoomAndContentScaleState.videoContentScale,
+                            isCustomZoomActive = !videoZoomAndContentScaleState.zoom.isDefaultVideoZoom(),
+                            onVideoContentScaleChanged = {
+                                videoZoomAndContentScaleState.onVideoContentScaleChanged(it)
+                            },
+                            onShowVideoFilters = null,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.VideoFilters -> VideoFiltersPanel(
+                            modifier = Modifier.fillMaxSize(),
+                            preferences = playerPreferences,
+                            onPreferencesChange = ::updateVideoFilters,
+                        )
+                        MenuRoute.VideoFilterPresets -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 8.dp, bottom = 16.dp),
+                        ) {
+                            VideoFilterPresetListContent(
+                                preferences = playerPreferences,
+                                onApplyBuiltInPreset = { preset ->
+                                    viewModel.applyVideoFilterBuiltInPreset(preset)
+                                    popMenuRoute()
+                                },
+                                onApplyPreset = { preset ->
+                                    viewModel.applyVideoFilterPreset(preset)
+                                    popMenuRoute()
+                                },
+                                onDeletePreset = viewModel::deleteVideoFilterPreset,
                             )
-                        },
-                        onDismiss = ::dismissOverlay,
-                    )
+                        }
 
-                    MenuRoute.MirrorVideo -> ToggleOptionSelectorContent(
-                        panelTestTag = "panel_mirror_video",
-                        isEnabled = isVideoMirrored,
-                        offTestTag = "btn_mirror_video_off",
-                        onTestTag = "btn_mirror_video_on",
-                        onEnabledChanged = ::setVideoMirrored,
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.Audio -> AudioTrackSelectorContent(
-                        player = player,
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.Subtitle -> SubtitleSelectorContent(
-                        player = player,
-                        onSelectSubtitleClick = onSelectSubtitleClick,
-                        onAddOnlineSubtitleClick = onAddOnlineSubtitleClick,
-                        onRemoveSubtitleClick = onRemoveSubtitleClick,
-                        onShowSubtitleSearch = { navigateToMenuRoute(MenuRoute.SubtitleSearch) },
-                        preferences = activePlayerPreferences,
-                        onPreferencesChange = ::updateSubtitleStyle,
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.SubtitleSearch -> OnlineSubtitleSearchContent(
-                        state = onlineSubtitleSearch,
-                        onQueryChange = viewModel::onOnlineSubtitleQueryChange,
-                        onSearch = viewModel::onSearchOnlineSubtitles,
-                        onSelectResult = viewModel::onDownloadOnlineSubtitle,
-                        onCancelDownload = viewModel::onCancelOnlineSubtitleDownload,
-                        onShowSubtitleTracks = { navigateToMenuRoute(MenuRoute.Subtitle) },
-                    )
-
-                    MenuRoute.SubtitleSearchLanguage -> OnlineSubtitleLanguageContent(
-                        selected = onlineSubtitleSearch.preferences.languageFilter,
-                        onSelect = {
-                            viewModel.onOnlineSubtitleLanguageFilterChange(it)
-                            popMenuRoute()
-                        },
-                    )
-
-                    MenuRoute.SubtitleSearchSettings -> OnlineSubtitleSearchSettingsContent(
-                        preferences = onlineSubtitleSearch.preferences,
-                        onShowLanguageFilter = { navigateToMenuRoute(MenuRoute.SubtitleSearchLanguage) },
-                        onProviderToggle = viewModel::onOnlineSubtitleProviderToggle,
-                    )
-
-                    MenuRoute.PlaybackSpeed -> PlaybackSpeedSelectorContent(player = player)
-
-                    MenuRoute.VideoContentScale -> VideoContentScaleSelectorContent(
-                        videoContentScale = videoZoomAndContentScaleState.videoContentScale,
-                        isCustomZoomActive = !videoZoomAndContentScaleState.zoom.isDefaultVideoZoom(),
-                        onVideoContentScaleChanged = {
-                            videoZoomAndContentScaleState.onVideoContentScaleChanged(it)
-                        },
-                        onShowVideoFilters = null,
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.VideoFilters -> VideoFiltersPanel(
-                        modifier = Modifier.fillMaxSize(),
-                        preferences = playerPreferences,
-                        onPreferencesChange = ::updateVideoFilters,
-                    )
-                    MenuRoute.VideoFilterPresets -> Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 24.dp),
-                    ) {
-                        VideoFilterPresetListContent(
+                        MenuRoute.AudioEqualizer -> AudioEqualizerPanel(
+                            modifier = Modifier.fillMaxSize(),
                             preferences = playerPreferences,
-                            onApplyPreset = viewModel::applyVideoFilterPreset,
-                            onDeletePreset = viewModel::deleteVideoFilterPreset,
+                            onEnabledChange = viewModel::setAudioEqualizerEnabled,
+                            onBandLevelChange = viewModel::updateAudioEqualizerBand,
+                            onShowPresets = { navigateToMenuRoute(MenuRoute.AudioEqualizerPresets) },
+                            onSavePreset = { isSaveEqualizerPresetDialogVisible = true },
+                            onAdvancedExpandedChange = { isAudioEqualizerAdvancedExpanded = it },
+                        )
+                        MenuRoute.AudioEqualizerPresets -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 8.dp, bottom = 16.dp),
+                        ) {
+                            AudioEqualizerPresetListContent(
+                                preferences = playerPreferences,
+                                onApplyBuiltInPreset = { preset ->
+                                    viewModel.applyAudioEqualizerBuiltInPreset(preset)
+                                    popMenuRoute()
+                                },
+                                onApplyPreset = { preset ->
+                                    viewModel.applyAudioEqualizerPreset(preset)
+                                    popMenuRoute()
+                                },
+                                onDeletePreset = viewModel::deleteAudioEqualizerPreset,
+                            )
+                        }
+
+                        MenuRoute.VideoInfo -> VideoInfoContent(
+                            player = player,
+                            video = currentVideoInfo,
+                            durationMs = mediaPresentationState.duration,
+                        )
+
+                        MenuRoute.Playlist -> PlaylistContent(
+                            isVisible = true,
+                            player = player,
+                        )
+
+                        MenuRoute.SleepTimer -> SleepTimerSelectorContent(
+                            sleepTimerState = sleepTimerState,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.Decoder -> DecoderPrioritySelectorContent(
+                            currentDecoderPriority = playerPreferences.decoderPriority,
+                            onDecoderPriorityClick = {
+                                viewModel.updateDecoderPriority(it)
+                                dismissOverlay()
+                            },
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.PlaybackMarks -> PlaybackMarksContent(
+                            modifier = Modifier.testTag("panel_playback_marks"),
+                            marks = playbackMarks,
+                            onAddMarkClick = ::addPlaybackMark,
+                            onMarkClick = ::seekToPlaybackMark,
+                            onDeleteMarkClick = { mark -> viewModel.deletePlaybackMark(mark.id) },
+                        )
+
+                        MenuRoute.Chapters -> ChaptersContent(
+                            modifier = Modifier.testTag("panel_chapters"),
+                            isVisible = true,
+                            chapters = chaptersState.chapters,
+                            positionMs = mediaPresentationState.position,
+                            mediaUri = chaptersState.mediaUri,
+                            onChapterClick = ::seekToChapter,
+                        )
+
+                        MenuRoute.LoopMode -> LoopModeSelectorContent(
+                            player = player,
+                            onDismiss = ::dismissOverlay,
+                            isAbLoopActive = abLoopState.isActive,
+                            onOpenAbLoop = if (castState.isCastingActive) null else ::openAbLoop,
+                        )
+
+                        MenuRoute.ShuffleMode -> ShuffleModeSelectorContent(
+                            player = player,
+                            onDismiss = ::dismissOverlay,
+                        )
+
+                        MenuRoute.Cast -> CastPanelContent(
+                            castState = castState,
+                            onStartDiscovery = viewModel.castSessionManager::startDiscovery,
+                            onStopDiscovery = viewModel.castSessionManager::stopDiscovery,
+                            onSelectDevice = { device ->
+                                currentCastMediaSource()?.let { source ->
+                                    val startPositionMs = mediaPresentationState.position.coerceAtLeast(0L)
+                                    viewModel.castSessionManager.connectToDevice(device, source, startPositionMs)
+                                    dismissOverlay()
+                                    controlsVisibilityState.showControls()
+                                }
+                            },
+                            onManualConnect = { address ->
+                                currentCastMediaSource()?.let { source ->
+                                    val startPositionMs = mediaPresentationState.position.coerceAtLeast(0L)
+                                    viewModel.castSessionManager.connectToManualAddress(address, source, startPositionMs)
+                                }
+                            },
+                            onDisconnect = {
+                                disconnectCastAndResumeLocal()
+                                dismissOverlay()
+                            },
                         )
                     }
-
-                    MenuRoute.AudioEqualizer -> AudioEqualizerPanel(
-                        modifier = Modifier.fillMaxSize(),
-                        preferences = playerPreferences,
-                        onEnabledChange = viewModel::setAudioEqualizerEnabled,
-                        onBandLevelChange = viewModel::updateAudioEqualizerBand,
-                        onShowPresets = { navigateToMenuRoute(MenuRoute.AudioEqualizerPresets) },
-                        onSavePreset = { isSaveEqualizerPresetDialogVisible = true },
-                    )
-                    MenuRoute.AudioEqualizerPresets -> Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 24.dp),
-                    ) {
-                        AudioEqualizerPresetListContent(
-                            preferences = playerPreferences,
-                            onApplyBuiltInPreset = { preset ->
-                                viewModel.applyAudioEqualizerBuiltInPreset(preset)
-                                popMenuRoute()
-                            },
-                            onApplyPreset = { preset ->
-                                viewModel.applyAudioEqualizerPreset(preset)
-                                popMenuRoute()
-                            },
-                            onDeletePreset = viewModel::deleteAudioEqualizerPreset,
-                        )
-                    }
-
-                    MenuRoute.VideoInfo -> VideoInfoContent(
-                        player = player,
-                        video = currentVideoInfo,
-                        durationMs = mediaPresentationState.duration,
-                    )
-
-                    MenuRoute.Playlist -> PlaylistContent(
-                        isVisible = true,
-                        player = player,
-                    )
-
-                    MenuRoute.SleepTimer -> SleepTimerSelectorContent(
-                        sleepTimerState = sleepTimerState,
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.Decoder -> DecoderPrioritySelectorContent(
-                        currentDecoderPriority = playerPreferences.decoderPriority,
-                        onDecoderPriorityClick = {
-                            viewModel.updateDecoderPriority(it)
-                            dismissOverlay()
-                        },
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.PlaybackMarks -> PlaybackMarksContent(
-                        modifier = Modifier.testTag("panel_playback_marks"),
-                        marks = playbackMarks,
-                        onAddMarkClick = ::addPlaybackMark,
-                        onMarkClick = ::seekToPlaybackMark,
-                        onDeleteMarkClick = { mark -> viewModel.deletePlaybackMark(mark.id) },
-                    )
-
-                    MenuRoute.Chapters -> ChaptersContent(
-                        modifier = Modifier.testTag("panel_chapters"),
-                        isVisible = true,
-                        chapters = chaptersState.chapters,
-                        positionMs = mediaPresentationState.position,
-                        mediaUri = chaptersState.mediaUri,
-                        onChapterClick = ::seekToChapter,
-                    )
-
-                    MenuRoute.LoopMode -> LoopModeSelectorContent(
-                        player = player,
-                        onDismiss = ::dismissOverlay,
-                    )
-
-                    MenuRoute.ShuffleMode -> ShuffleModeSelectorContent(
-                        player = player,
-                        onDismiss = ::dismissOverlay,
-                    )
                 }
+            }
+            if (isSubtitlePreviewing) {
+                MiuixTextButton(
+                    modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp).testTag("btn_return_subtitle_style"),
+                    text = stringResource(coreUiR.string.subtitle_return_to_style),
+                    onClick = { isSubtitlePreviewing = false },
+                )
+            }
+            if (isShortcutsOverlayVisible) {
+                KeyboardShortcutsOverlay(
+                    onDismiss = { isShortcutsOverlayVisible = false },
+                )
             }
         }
     }
 
     errorState.error?.let { error ->
-        // 只有单个媒体项时不提供播放下一个，退出按钮独占整行
+        // 队列存在下一项时展示播放下一个按钮，单项时仅保留退出按钮
         val hasNextMediaItem = player.hasNextMediaItem()
         AppDialog(
             onDismissRequest = { },
@@ -1486,14 +2217,55 @@ internal fun MediaPlayerScreen(
 
     BackHandler {
         when {
+            isShortcutsOverlayVisible -> isShortcutsOverlayVisible = false
+            isSubtitlePreviewing -> isSubtitlePreviewing = false
             menuRouteStack.size > 1 -> popMenuRoute()
             menuRouteStack.isNotEmpty() -> dismissOverlay()
+            controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked ->
+                controlsVisibilityState.hideControls()
             else -> onBackClick()
         }
     }
 }
 
-private fun PlayerPreferences.hasSameSubtitleStyle(other: PlayerPreferences): Boolean = shouldUseBoldSubtitleText == other.shouldUseBoldSubtitleText &&
+private fun isRemoteOrKeyboardNavKey(keyCode: Int): Boolean = keyCode in setOf(
+    KeyEvent.KEYCODE_DPAD_UP,
+    KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT,
+    KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_ENTER,
+    KeyEvent.KEYCODE_NUMPAD_ENTER,
+    KeyEvent.KEYCODE_TAB,
+    KeyEvent.KEYCODE_SPACE,
+    KeyEvent.KEYCODE_MENU,
+    KeyEvent.KEYCODE_INFO,
+    KeyEvent.KEYCODE_H,
+    KeyEvent.KEYCODE_F1,
+    KeyEvent.KEYCODE_SLASH,
+    KeyEvent.KEYCODE_M,
+    KeyEvent.KEYCODE_C,
+    KeyEvent.KEYCODE_A,
+    KeyEvent.KEYCODE_N,
+    KeyEvent.KEYCODE_P,
+    KeyEvent.KEYCODE_L,
+    KeyEvent.KEYCODE_K,
+    KeyEvent.KEYCODE_J,
+    KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_STOP,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_NEXT,
+    KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+    KeyEvent.KEYCODE_MEDIA_REWIND,
+    KeyEvent.KEYCODE_CAPTIONS,
+)
+
+private fun PlayerPreferences.hasSameSubtitleStyle(other: PlayerPreferences): Boolean = subtitleFont == other.subtitleFont &&
+    shouldUseSystemCaptionStyle == other.shouldUseSystemCaptionStyle &&
+    shouldApplyEmbeddedStyles == other.shouldApplyEmbeddedStyles &&
+    shouldUseBoldSubtitleText == other.shouldUseBoldSubtitleText &&
     subtitleTextSize == other.subtitleTextSize &&
     shouldShowSubtitleBackground == other.shouldShowSubtitleBackground &&
     subtitleColor == other.subtitleColor &&
@@ -1525,36 +2297,6 @@ private fun unlockControlsButtonPadding(isLockControlInTopBar: Boolean): Padding
 }
 
 @Composable
-private fun titleForMenuRoute(
-    route: MenuRoute?,
-    playlistItemCount: Int = 0,
-): String = when (route) {
-    null, MenuRoute.Root -> stringResource(coreUiR.string.menu)
-    MenuRoute.Mute -> stringResource(coreUiR.string.mute_switch)
-    MenuRoute.AmbienceMode -> stringResource(coreUiR.string.ambience_mode)
-    MenuRoute.MirrorVideo -> stringResource(coreUiR.string.mirror_video)
-    MenuRoute.Audio -> stringResource(coreUiR.string.select_audio_track)
-    MenuRoute.Subtitle -> stringResource(coreUiR.string.select_subtitle_track)
-    MenuRoute.SubtitleSearch -> stringResource(coreUiR.string.online_subtitle_search)
-    MenuRoute.SubtitleSearchSettings -> stringResource(coreUiR.string.online_subtitle_search_settings)
-    MenuRoute.SubtitleSearchLanguage -> stringResource(coreUiR.string.online_subtitle_search_language)
-    MenuRoute.PlaybackSpeed -> stringResource(coreUiR.string.select_playback_speed)
-    MenuRoute.VideoContentScale -> stringResource(coreUiR.string.video_zoom)
-    MenuRoute.VideoInfo -> stringResource(coreUiR.string.video_info)
-    MenuRoute.VideoFilters -> stringResource(coreUiR.string.video_filters)
-    MenuRoute.VideoFilterPresets -> stringResource(coreUiR.string.video_filter_presets)
-    MenuRoute.AudioEqualizer -> stringResource(coreUiR.string.audio_equalizer)
-    MenuRoute.AudioEqualizerPresets -> stringResource(coreUiR.string.audio_equalizer_presets)
-    MenuRoute.Playlist -> stringResource(coreUiR.string.now_playing_with_count, playlistItemCount)
-    MenuRoute.SleepTimer -> stringResource(coreUiR.string.sleep_timer)
-    MenuRoute.Decoder -> stringResource(coreUiR.string.decoder_priority)
-    MenuRoute.PlaybackMarks -> stringResource(coreUiR.string.playback_marks)
-    MenuRoute.Chapters -> stringResource(coreUiR.string.chapters)
-    MenuRoute.LoopMode -> stringResource(coreUiR.string.loop_mode)
-    MenuRoute.ShuffleMode -> stringResource(coreUiR.string.shuffle)
-}
-
-@Composable
 fun InfoView(
     modifier: Modifier = Modifier,
     info: String,
@@ -1577,651 +2319,5 @@ fun InfoView(
             color = Color.White,
             textAlign = TextAlign.Center,
         )
-    }
-}
-
-@Composable
-private fun AmbienceBackground(
-    mediaKey: String?,
-    videoViewRect: AndroidRect?,
-    hasRenderedFirstFrame: Boolean,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    isSeeking: Boolean,
-    positionMs: Long,
-    cachedFrameBitmap: Bitmap?,
-    onFrameCaptured: (String?, Bitmap) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val rootView = view.rootView
-    val window = remember(context) { context.findActivity()?.window }
-    val captureRect = remember(videoViewRect, rootView.width, rootView.height) {
-        videoViewRect?.coerceToWindowBounds(rootView)
-    }
-    val currentCaptureRect = rememberUpdatedState(captureRect)
-    val currentIsBuffering = rememberUpdatedState(isBuffering)
-    val currentIsPlaying = rememberUpdatedState(isPlaying)
-    val currentPositionMs = rememberUpdatedState(positionMs)
-    var shouldPauseForSeek by remember { mutableStateOf(isSeeking) }
-    val currentShouldPauseForSeek = rememberUpdatedState(shouldPauseForSeek)
-    var frameBitmap by remember(mediaKey) { mutableStateOf(cachedFrameBitmap) }
-
-    LaunchedEffect(isSeeking) {
-        if (isSeeking) {
-            shouldPauseForSeek = true
-            return@LaunchedEffect
-        }
-        if (!shouldPauseForSeek) return@LaunchedEffect
-
-        delay(AMBIENCE_FRAME_CAPTURE_SEEK_RESUME_DELAY_MS)
-        shouldPauseForSeek = false
-    }
-
-    DisposableEffect(mediaKey) {
-        Logger.info(TAG, "Ambience background mounted media=$mediaKey")
-        onDispose {
-            Logger.info(TAG, "Ambience background disposed media=$mediaKey hasImage=${frameBitmap != null}")
-        }
-    }
-
-    LaunchedEffect(mediaKey, rootView, window, hasRenderedFirstFrame) {
-        Logger.info(
-            TAG,
-            "Ambience capture effect start media=$mediaKey rect=${captureRect?.ambienceDebugString()} hasFrame=$hasRenderedFirstFrame playing=${currentIsPlaying.value} buffering=${currentIsBuffering.value} hasImage=${frameBitmap != null} root=${rootView.width}x${rootView.height}",
-        )
-        if (!hasRenderedFirstFrame) {
-            Logger.info(
-                TAG,
-                "Ambience capture delayed for media transition media=$mediaKey window=${window != null} rect=${captureRect?.ambienceDebugString()} keepImage=${frameBitmap != null}",
-            )
-            delay(AMBIENCE_FRAME_CAPTURE_MEDIA_TRANSITION_DELAY_MS)
-        }
-
-        var captureCount = 0
-        var consecutiveNearBlackFrameCount = 0
-        var isDisplayedFrameNearBlack = false
-        var didLogBuffering = false
-        var didLogNearBlackFrame = false
-        var didLogWaitingForRect = false
-        var shouldLogNextSuccess = true
-        while (true) {
-            val sourceRect = currentCaptureRect.value
-            if (sourceRect == null) {
-                if (!didLogWaitingForRect) {
-                    Logger.info(
-                        TAG,
-                        "Ambience capture waiting media=$mediaKey window=${window != null} rect=null hasFrame=$hasRenderedFirstFrame keepImage=${frameBitmap != null}",
-                    )
-                }
-                didLogWaitingForRect = true
-                delay(AMBIENCE_FRAME_CAPTURE_BUFFERING_RETRY_MS)
-                continue
-            }
-
-            didLogWaitingForRect = false
-            if (currentIsBuffering.value || currentShouldPauseForSeek.value) {
-                if (!didLogBuffering) {
-                    val reason = if (currentShouldPauseForSeek.value) "seek" else "buffering"
-                    Logger.info(
-                        TAG,
-                        "Ambience capture paused for $reason media=$mediaKey rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
-                    )
-                }
-                didLogBuffering = true
-                shouldLogNextSuccess = true
-                delay(AMBIENCE_FRAME_CAPTURE_BUFFERING_RETRY_MS)
-                continue
-            }
-
-            didLogBuffering = false
-            captureCount++
-            when (
-                val result = capturePlayerFrame(
-                    rootView = rootView,
-                    window = window,
-                    sourceRect = sourceRect,
-                )
-            ) {
-                is AmbienceFrameCaptureResult.Success -> {
-                    val isNearBlackFrame = result.luma.isNearBlackAmbienceFrame()
-                    val shouldUpdateFrame = when {
-                        !isNearBlackFrame -> {
-                            consecutiveNearBlackFrameCount = 0
-                            isDisplayedFrameNearBlack = false
-                            true
-                        }
-
-                        isDisplayedFrameNearBlack -> false
-                        else -> {
-                            consecutiveNearBlackFrameCount++
-                            consecutiveNearBlackFrameCount >= AMBIENCE_FRAME_NEAR_BLACK_CONFIRM_COUNT
-                        }
-                    }
-
-                    if (shouldUpdateFrame) {
-                        didLogNearBlackFrame = false
-                        frameBitmap = result.bitmap
-                        onFrameCaptured(mediaKey, result.bitmap)
-                        isDisplayedFrameNearBlack = isNearBlackFrame
-                        if (isNearBlackFrame) {
-                            Logger.info(
-                                TAG,
-                                "Ambience capture accepted stable near-black frame media=$mediaKey count=$captureCount nearBlackCount=$consecutiveNearBlackFrameCount rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value}",
-                            )
-                        } else if (shouldLogNextSuccess || captureCount % 10 == 0) {
-                            Logger.info(
-                                TAG,
-                                "Ambience capture success media=$mediaKey count=$captureCount source=${result.sourceDebug} rect=${sourceRect.ambienceDebugString()} capture=${result.size.width}x${result.size.height} avgLuma=${result.luma.average} maxLuma=${result.luma.max} visible=${result.luma.visiblePixelCount} positionMs=${currentPositionMs.value}",
-                            )
-                        }
-                    } else {
-                        result.bitmap.recycle()
-                        if (isNearBlackFrame && !isDisplayedFrameNearBlack && !didLogNearBlackFrame) {
-                            Logger.info(
-                                TAG,
-                                "Ambience capture skipped media=$mediaKey count=$captureCount reason=unconfirmed_near_black_frame nearBlackCount=$consecutiveNearBlackFrameCount rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
-                            )
-                        }
-                    }
-                    if (isNearBlackFrame && !isDisplayedFrameNearBlack) didLogNearBlackFrame = true
-                    shouldLogNextSuccess = !shouldUpdateFrame
-                }
-
-                is AmbienceFrameCaptureResult.Failure -> {
-                    if (!isDisplayedFrameNearBlack) consecutiveNearBlackFrameCount = 0
-                    didLogNearBlackFrame = false
-                    shouldLogNextSuccess = true
-                    Logger.info(
-                        TAG,
-                        "Ambience capture skipped media=$mediaKey count=$captureCount reason=${result.reason} source=${result.sourceDebug} pixelCopy=${result.pixelCopyResult} rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
-                    )
-                }
-            }
-            delay(
-                if (currentIsPlaying.value) {
-                    AMBIENCE_FRAME_CAPTURE_PLAYING_INTERVAL_MS
-                } else {
-                    AMBIENCE_FRAME_CAPTURE_PAUSED_INTERVAL_MS
-                },
-            )
-        }
-    }
-
-    frameBitmap?.let { currentFrameBitmap ->
-        Image(
-            bitmap = currentFrameBitmap.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .fillMaxSize()
-                .blur(48.dp),
-            alpha = 0.9f,
-        )
-    }
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f)),
-    )
-}
-
-private suspend fun capturePlayerFrame(
-    rootView: View,
-    window: Window?,
-    sourceRect: AndroidRect,
-): AmbienceFrameCaptureResult {
-    val renderView = rootView.findPlayerVideoRenderView()
-    return when (renderView) {
-        is SurfaceView -> captureSurfaceViewFrame(renderView)
-        is TextureView -> captureTextureViewFrame(renderView)
-        null ->
-            window
-                ?.let { captureWindowFrame(window = it, sourceRect = sourceRect) }
-                ?: AmbienceFrameCaptureResult.Failure(
-                    reason = "render_view_missing",
-                    sourceDebug = "window_missing",
-                )
-        else -> AmbienceFrameCaptureResult.Failure(
-            reason = "unsupported_render_view",
-            sourceDebug = renderView.ambienceDebugString(),
-        )
-    }
-}
-
-private suspend fun captureSurfaceViewFrame(
-    surfaceView: SurfaceView,
-): AmbienceFrameCaptureResult = suspendCancellableCoroutine { continuation ->
-    val sourceDebug = surfaceView.ambienceDebugString()
-    if (!surfaceView.canCaptureAmbienceFrame()) {
-        continuation.resume(
-            AmbienceFrameCaptureResult.Failure(
-                reason = "render_view_not_ready",
-                sourceDebug = sourceDebug,
-            ),
-        )
-        return@suspendCancellableCoroutine
-    }
-
-    val captureSize = surfaceView.ambienceCaptureSize() ?: run {
-        continuation.resume(
-            AmbienceFrameCaptureResult.Failure(
-                reason = "invalid_render_view_size",
-                sourceDebug = sourceDebug,
-            ),
-        )
-        return@suspendCancellableCoroutine
-    }
-    val bitmap = Bitmap.createBitmap(
-        captureSize.width,
-        captureSize.height,
-        Bitmap.Config.ARGB_8888,
-    )
-
-    try {
-        PixelCopy.request(
-            surfaceView,
-            bitmap,
-            { result ->
-                when (result) {
-                    PixelCopy.SUCCESS -> {
-                        val captureResult = bitmap.toAmbienceCaptureResult(
-                            sourceDebug = sourceDebug,
-                            captureSize = captureSize,
-                        )
-                        if (continuation.isActive) {
-                            continuation.resume(captureResult)
-                        } else {
-                            bitmap.recycle()
-                        }
-                    }
-
-                    else -> {
-                        bitmap.recycle()
-                        if (continuation.isActive) {
-                            continuation.resume(
-                                AmbienceFrameCaptureResult.Failure(
-                                    reason = "pixel_copy_failed",
-                                    pixelCopyResult = result,
-                                    sourceDebug = sourceDebug,
-                                ),
-                            )
-                        }
-                    }
-                }
-            },
-            Handler(Looper.getMainLooper()),
-        )
-    } catch (exception: IllegalArgumentException) {
-        bitmap.recycle()
-        if (continuation.isActive) {
-            continuation.resume(
-                AmbienceFrameCaptureResult.Failure(
-                    reason = "pixel_copy_exception:${exception.javaClass.simpleName}",
-                    sourceDebug = sourceDebug,
-                ),
-            )
-        }
-    }
-}
-
-private fun captureTextureViewFrame(
-    textureView: TextureView,
-): AmbienceFrameCaptureResult {
-    val sourceDebug = textureView.ambienceDebugString()
-    if (!textureView.canCaptureAmbienceFrame()) {
-        return AmbienceFrameCaptureResult.Failure(
-            reason = "render_view_not_ready",
-            sourceDebug = sourceDebug,
-        )
-    }
-    if (!textureView.isAvailable) {
-        return AmbienceFrameCaptureResult.Failure(
-            reason = "texture_not_available",
-            sourceDebug = sourceDebug,
-        )
-    }
-
-    val captureSize = textureView.ambienceCaptureSize()
-        ?: return AmbienceFrameCaptureResult.Failure(
-            reason = "invalid_render_view_size",
-            sourceDebug = sourceDebug,
-        )
-    val bitmap = Bitmap.createBitmap(
-        captureSize.width,
-        captureSize.height,
-        Bitmap.Config.ARGB_8888,
-    )
-    textureView.getBitmap(bitmap)
-
-    return bitmap.toAmbienceCaptureResult(
-        sourceDebug = sourceDebug,
-        captureSize = captureSize,
-    )
-}
-
-private suspend fun captureWindowFrame(
-    window: Window,
-    sourceRect: AndroidRect,
-): AmbienceFrameCaptureResult = suspendCancellableCoroutine { continuation ->
-    val sourceDebug = "Window:${sourceRect.ambienceDebugString()}"
-    val captureSize = sourceRect.ambienceCaptureSize() ?: run {
-        continuation.resume(
-            AmbienceFrameCaptureResult.Failure(
-                reason = "invalid_source_rect",
-                sourceDebug = sourceDebug,
-            ),
-        )
-        return@suspendCancellableCoroutine
-    }
-    val bitmap = Bitmap.createBitmap(
-        captureSize.width,
-        captureSize.height,
-        Bitmap.Config.ARGB_8888,
-    )
-
-    try {
-        PixelCopy.request(
-            window,
-            sourceRect,
-            bitmap,
-            { result ->
-                when (result) {
-                    PixelCopy.SUCCESS -> {
-                        val captureResult = bitmap.toAmbienceCaptureResult(
-                            sourceDebug = sourceDebug,
-                            captureSize = captureSize,
-                        )
-                        if (continuation.isActive) {
-                            continuation.resume(captureResult)
-                        } else {
-                            bitmap.recycle()
-                        }
-                    }
-
-                    else -> {
-                        bitmap.recycle()
-                        if (continuation.isActive) {
-                            continuation.resume(
-                                AmbienceFrameCaptureResult.Failure(
-                                    reason = "pixel_copy_failed",
-                                    pixelCopyResult = result,
-                                    sourceDebug = sourceDebug,
-                                ),
-                            )
-                        }
-                    }
-                }
-            },
-            Handler(Looper.getMainLooper()),
-        )
-    } catch (exception: IllegalArgumentException) {
-        bitmap.recycle()
-        if (continuation.isActive) {
-            continuation.resume(
-                AmbienceFrameCaptureResult.Failure(
-                    reason = "pixel_copy_exception:${exception.javaClass.simpleName}",
-                    sourceDebug = sourceDebug,
-                ),
-            )
-        }
-    }
-}
-
-private sealed interface AmbienceFrameCaptureResult {
-    data class Success(
-        val bitmap: Bitmap,
-        val size: AmbienceCaptureSize,
-        val luma: AmbienceFrameLuma,
-        val sourceDebug: String,
-    ) : AmbienceFrameCaptureResult
-
-    data class Failure(
-        val reason: String,
-        val sourceDebug: String,
-        val pixelCopyResult: Int? = null,
-    ) : AmbienceFrameCaptureResult
-}
-
-private data class AmbienceCaptureSize(
-    val width: Int,
-    val height: Int,
-)
-
-private data class AmbienceFrameLuma(
-    val average: Float,
-    val max: Float,
-    val visiblePixelCount: Int,
-)
-
-private fun Bitmap.toAmbienceCaptureResult(
-    sourceDebug: String,
-    captureSize: AmbienceCaptureSize,
-): AmbienceFrameCaptureResult {
-    val luma = ambienceFrameLuma()
-    return AmbienceFrameCaptureResult.Success(
-        bitmap = this,
-        size = captureSize,
-        luma = luma,
-        sourceDebug = sourceDebug,
-    )
-}
-
-private fun View.findPlayerVideoRenderView(): View? {
-    if (this is SurfaceView || this is TextureView) return this
-
-    val viewGroup = this as? ViewGroup ?: return null
-    for (index in 0 until viewGroup.childCount) {
-        viewGroup.getChildAt(index).findPlayerVideoRenderView()?.let { return it }
-    }
-    return null
-}
-
-private fun View.canCaptureAmbienceFrame(): Boolean = isAttachedToWindow && isShown && width > 0 && height > 0
-
-private fun View.ambienceCaptureSize(): AmbienceCaptureSize? = ambienceCaptureSize(
-    sourceWidth = width,
-    sourceHeight = height,
-)
-
-private fun AndroidRect.ambienceCaptureSize(): AmbienceCaptureSize? = ambienceCaptureSize(
-    sourceWidth = width(),
-    sourceHeight = height(),
-)
-
-private fun ambienceCaptureSize(
-    sourceWidth: Int,
-    sourceHeight: Int,
-): AmbienceCaptureSize? {
-    if (sourceWidth <= 0 || sourceHeight <= 0) return null
-
-    val scale = (AMBIENCE_FRAME_CAPTURE_MAX_SIZE.toFloat() / maxOf(sourceWidth, sourceHeight)).coerceAtMost(1f)
-    return AmbienceCaptureSize(
-        width = (sourceWidth * scale).roundToInt().coerceAtLeast(1),
-        height = (sourceHeight * scale).roundToInt().coerceAtLeast(1),
-    )
-}
-
-private fun AndroidRect.ambienceDebugString(): String = "${width()}x${height()}@$left,$top"
-
-private fun View.ambienceDebugString(): String = "${javaClass.simpleName}:${width}x$height@$left,$top shown=$isShown attached=$isAttachedToWindow"
-
-private fun Bitmap.ambienceFrameLuma(): AmbienceFrameLuma {
-    var visiblePixelCount = 0
-    var totalLuma = 0f
-    var maxLuma = 0f
-    val pixels = IntArray(width)
-
-    for (y in 0 until height) {
-        getPixels(pixels, 0, width, 0, y, width, 1)
-        for (pixel in pixels) {
-            val alpha = pixel ushr 24
-            if (alpha <= AMBIENCE_VISIBLE_ALPHA_THRESHOLD) continue
-
-            val red = pixel shr 16 and 0xff
-            val green = pixel shr 8 and 0xff
-            val blue = pixel and 0xff
-            val luma = red * 0.299f + green * 0.587f + blue * 0.114f
-
-            visiblePixelCount++
-            totalLuma += luma
-            maxLuma = maxOf(maxLuma, luma)
-        }
-    }
-
-    if (visiblePixelCount == 0) {
-        return AmbienceFrameLuma(
-            average = 0f,
-            max = 0f,
-            visiblePixelCount = 0,
-        )
-    }
-
-    return AmbienceFrameLuma(
-        average = totalLuma / visiblePixelCount,
-        max = maxLuma,
-        visiblePixelCount = visiblePixelCount,
-    )
-}
-
-private fun AmbienceFrameLuma.isNearBlackAmbienceFrame(): Boolean = visiblePixelCount == 0 ||
-    (average <= AMBIENCE_FRAME_NEAR_BLACK_AVERAGE_LUMA && max <= AMBIENCE_FRAME_NEAR_BLACK_MAX_LUMA)
-
-private fun Player.canUseTextureViewForAmbience(): Boolean {
-    if (currentMediaItem?.localConfiguration?.drmConfiguration != null) return false
-
-    val videoFormat = currentTracks.groups
-        .firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
-        ?.getTrackFormat(0)
-        ?: return false
-    if (videoFormat.drmInitData != null) return false
-
-    val colorTransfer = videoFormat.colorInfo?.colorTransfer
-    return colorTransfer != C.COLOR_TRANSFER_ST2084 && colorTransfer != C.COLOR_TRANSFER_HLG
-}
-
-private fun Player.currentAmbienceMediaKey(): String {
-    val mediaItem = currentMediaItem
-    val uri = mediaItem?.localConfiguration?.uri ?: mediaItem?.requestMetadata?.mediaUri
-    return "$currentMediaItemIndex:${mediaItem?.mediaId}:$uri"
-}
-
-private fun AndroidRect.coerceToWindowBounds(view: View): AndroidRect? {
-    val windowWidth = view.width
-    val windowHeight = view.height
-    if (windowWidth <= 0 || windowHeight <= 0) return null
-
-    val safeLeft = maxOf(left, 0)
-    val safeTop = maxOf(top, 0)
-    val safeRight = minOf(right, windowWidth)
-    val safeBottom = minOf(bottom, windowHeight)
-    if (safeRight <= safeLeft || safeBottom <= safeTop) return null
-
-    return AndroidRect(safeLeft, safeTop, safeRight, safeBottom)
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-@Composable
-private fun LongPressSpeedOverlay(
-    speedText: String,
-    animationStep: Int,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .background(
-                color = Color.Black.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(8.dp),
-            )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LongPressSpeedIndicator(animationStep = animationStep)
-        Text(
-            text = speedText,
-            modifier = Modifier.testTag("long_press_speed_text"),
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.Bold,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.10f),
-                    offset = Offset(0f, 1f),
-                    blurRadius = 2f,
-                ),
-            ),
-            color = Color.White,
-        )
-    }
-}
-
-@Composable
-private fun LongPressSpeedIndicator(
-    animationStep: Int,
-    modifier: Modifier = Modifier,
-) {
-    val alpha1 by animateFloatAsState(
-        targetValue = if (animationStep >= 1) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "long_press_arrow_1",
-    )
-    val alpha2 by animateFloatAsState(
-        targetValue = if (animationStep >= 2) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "long_press_arrow_2",
-    )
-    val alpha3 by animateFloatAsState(
-        targetValue = if (animationStep >= 3) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "long_press_arrow_3",
-    )
-
-    Row(
-        modifier = modifier.testTag("long_press_speed_indicator"),
-        horizontalArrangement = Arrangement.spacedBy((-1).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LongPressSpeedArrow(alpha = alpha1)
-        LongPressSpeedArrow(alpha = alpha2)
-        LongPressSpeedArrow(alpha = alpha3)
-    }
-}
-
-@Composable
-private fun LongPressSpeedArrow(alpha: Float) {
-    Icon(
-        painter = painterResource(coreUiR.drawable.ic_play),
-        contentDescription = null,
-        modifier = Modifier.size(11.dp),
-        tint = Color.White.copy(alpha = alpha),
-    )
-}
-
-@Composable
-fun PlayerControlsView(
-    modifier: Modifier = Modifier,
-    onControlsFocusChanged: ((Boolean) -> Unit)? = null,
-    topView: @Composable () -> Unit,
-    middleView: @Composable BoxScope.() -> Unit,
-    bottomView: @Composable () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .onFocusChanged { onControlsFocusChanged?.invoke(it.hasFocus) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column {
-            topView()
-            Spacer(modifier = Modifier.weight(1f))
-            bottomView()
-        }
-
-        middleView()
     }
 }

@@ -8,22 +8,26 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val configuredAbiFilter = providers.gradleProperty("abiFilter").orNull
-    ?.split(',')
-    ?.map { it.trim() }
-    ?.filter { it.isNotEmpty() }
-    .orEmpty()
+val androidAbis: List<String> by rootProject.extra
+val isBuildingBundle = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
 
 android {
     namespace = "one.only.player"
 
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+        }
+    }
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         applicationId = "one.only.player"
-        versionCode = 213
-        versionName = "1.0.212"
+        versionCode = 326
+        versionName = "2.0.9-tv"
+        if (isBuildingBundle) {
+            ndk.abiFilters.addAll(androidAbis)
+        }
     }
 
     buildFeatures {
@@ -67,12 +71,9 @@ android {
 
     splits {
         abi {
-            val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
-            val abiTargets = if (configuredAbiFilter.isEmpty()) listOf("arm64-v8a", "x86_64") else configuredAbiFilter
-
             isEnable = !isBuildingBundle
             reset()
-            include(*abiTargets.toTypedArray())
+            include(*androidAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -92,6 +93,12 @@ android {
         includeInApk = false
         // 构建 Android App Bundle 时关闭依赖元数据写入
         includeInBundle = false
+    }
+}
+
+configure<com.mikepenz.aboutlibraries.plugin.AboutLibrariesExtension> {
+    collect {
+        configPath = file("about-libraries")
     }
 }
 
@@ -118,6 +125,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.navigation.compose)
+    // 至少使用 navigationevent 1.2.0，保证预测返回手势进度正常传递。
+    implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtimeCompose)
 
@@ -143,14 +152,4 @@ dependencies {
     debugImplementation(libs.androidx.media3.session)
     debugImplementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.kotlinx.coroutines.guava)
-}
-
-// navigationevent 1.1.2 会丢失预测返回手势进度，固定到已修复的 1.2，正式版发布后移除。
-configurations.all {
-    resolutionStrategy {
-        force("androidx.navigationevent:navigationevent:1.2.0-rc01")
-        force("androidx.navigationevent:navigationevent-android:1.2.0-rc01")
-        force("androidx.navigationevent:navigationevent-compose:1.2.0-rc01")
-        force("androidx.navigationevent:navigationevent-compose-android:1.2.0-rc01")
-    }
 }

@@ -11,14 +11,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import one.only.player.core.common.extensions.round
 import one.only.player.core.data.repository.PreferencesRepository
+import one.only.player.core.model.CenteredBottomTimeStyle
+import one.only.player.core.model.CenteredBufferingStyle
 import one.only.player.core.model.ControllerAutoHidePreset
+import one.only.player.core.model.CustomPictureInPictureStyle
 import one.only.player.core.model.PictureInPictureMode
 import one.only.player.core.model.PlayerControl
 import one.only.player.core.model.PlayerControlSlot
 import one.only.player.core.model.PlayerControlsArrangement
+import one.only.player.core.model.PlayerControlsLayout
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Resume
 import one.only.player.core.model.ScreenOrientation
+import one.only.player.core.model.VideoLandscapeOrientation
+import one.only.player.core.model.VolumeBrightnessBarStyle
 import one.only.player.core.model.withControlMoved
 import one.only.player.core.model.withControlShifted
 
@@ -50,14 +56,21 @@ class PlayerPreferencesViewModel @Inject constructor(
             PlayerPreferencesUiEvent.TogglePauseAtEndOfQueue -> togglePauseAtEndOfQueue()
             PlayerPreferencesUiEvent.ToggleAutoPip -> toggleAutoPip()
             is PlayerPreferencesUiEvent.UpdatePictureInPictureMode -> updatePictureInPictureMode(event.value)
+            is PlayerPreferencesUiEvent.UpdateCustomPictureInPictureStyle -> updateCustomPictureInPictureStyle(event.value)
             PlayerPreferencesUiEvent.ToggleAutoBackgroundPlay -> toggleAutoBackgroundPlay()
             PlayerPreferencesUiEvent.ToggleRememberBrightnessLevel -> toggleRememberBrightnessLevel()
             PlayerPreferencesUiEvent.ToggleRememberPlayerScreenOrientation -> toggleRememberPlayerScreenOrientation()
             is PlayerPreferencesUiEvent.UpdatePreferredPlayerOrientation -> updatePreferredPlayerOrientation(event.value)
+            is PlayerPreferencesUiEvent.UpdateVideoLandscapeOrientation -> updateVideoLandscapeOrientation(event.value)
             is PlayerPreferencesUiEvent.UpdateDefaultPlaybackSpeed -> updateDefaultPlaybackSpeed(event.value)
             is PlayerPreferencesUiEvent.UpdateControlAutoHidePreset -> updateControlAutoHidePreset(event.value)
             is PlayerPreferencesUiEvent.UpdateControlAutoHideTimeout -> updateControlAutoHideTimeout(event.value)
             PlayerPreferencesUiEvent.ToggleDimVideoWhenControlsVisible -> toggleDimVideoWhenControlsVisible()
+            is PlayerPreferencesUiEvent.UpdateControlsLayout -> updateControlsLayout(event.value)
+            is PlayerPreferencesUiEvent.UpdateCenteredBottomTimeStyle -> updateCenteredBottomTimeStyle(event.value)
+            is PlayerPreferencesUiEvent.UpdateCenteredBufferingStyle -> updateCenteredBufferingStyle(event.value)
+            PlayerPreferencesUiEvent.ToggleHideSingleVideoSkipControls -> toggleHideSingleVideoSkipControls()
+            is PlayerPreferencesUiEvent.UpdateVolumeBrightnessBarStyle -> updateVolumeBrightnessBarStyle(event.value)
             is PlayerPreferencesUiEvent.MoveControl -> moveControl(event.control, event.slot)
             is PlayerPreferencesUiEvent.ShiftControl -> shiftControl(event.control, event.offset)
             PlayerPreferencesUiEvent.ResetControlsArrangement -> resetControlsArrangement()
@@ -115,6 +128,14 @@ class PlayerPreferencesViewModel @Inject constructor(
         }
     }
 
+    private fun updateCustomPictureInPictureStyle(value: CustomPictureInPictureStyle) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(customPictureInPictureStyle = value)
+            }
+        }
+    }
+
     private fun toggleAutoBackgroundPlay() {
         viewModelScope.launch {
             preferencesRepository.updatePlayerPreferences {
@@ -139,6 +160,12 @@ class PlayerPreferencesViewModel @Inject constructor(
                     lastPlayerScreenOrientation = null,
                 )
             }
+        }
+    }
+
+    private fun updateVideoLandscapeOrientation(value: VideoLandscapeOrientation) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences { it.copy(videoLandscapeOrientation = value) }
         }
     }
 
@@ -218,6 +245,46 @@ class PlayerPreferencesViewModel @Inject constructor(
             }
         }
     }
+
+    private fun updateControlsLayout(value: PlayerControlsLayout) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(controlsLayout = value)
+            }
+        }
+    }
+
+    private fun updateCenteredBottomTimeStyle(value: CenteredBottomTimeStyle) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(centeredBottomTimeStyle = value)
+            }
+        }
+    }
+
+    private fun updateCenteredBufferingStyle(value: CenteredBufferingStyle) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(centeredBufferingStyle = value)
+            }
+        }
+    }
+
+    private fun toggleHideSingleVideoSkipControls() {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(shouldHideSingleVideoSkipControls = !it.shouldHideSingleVideoSkipControls)
+            }
+        }
+    }
+
+    private fun updateVolumeBrightnessBarStyle(value: VolumeBrightnessBarStyle) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(volumeBrightnessBarStyle = value)
+            }
+        }
+    }
 }
 
 @Stable
@@ -228,8 +295,14 @@ data class PlayerPreferencesUiState(
 
 sealed interface PlayerPreferenceDialog {
     data object ControllerAutoHideDialog : PlayerPreferenceDialog
+    data object PlayerControlsLayoutDialog : PlayerPreferenceDialog
+    data object CenteredBottomTimeStyleDialog : PlayerPreferenceDialog
+    data object CenteredBufferingStyleDialog : PlayerPreferenceDialog
     data object PlayerScreenOrientationDialog : PlayerPreferenceDialog
+    data object VideoLandscapeOrientationDialog : PlayerPreferenceDialog
     data object PictureInPictureModeDialog : PlayerPreferenceDialog
+    data object CustomPictureInPictureStyleDialog : PlayerPreferenceDialog
+    data object VolumeBrightnessBarStyleDialog : PlayerPreferenceDialog
 }
 
 sealed interface PlayerPreferencesUiEvent {
@@ -239,14 +312,21 @@ sealed interface PlayerPreferencesUiEvent {
     data object TogglePauseAtEndOfQueue : PlayerPreferencesUiEvent
     data object ToggleAutoPip : PlayerPreferencesUiEvent
     data class UpdatePictureInPictureMode(val value: PictureInPictureMode) : PlayerPreferencesUiEvent
+    data class UpdateCustomPictureInPictureStyle(val value: CustomPictureInPictureStyle) : PlayerPreferencesUiEvent
     data object ToggleAutoBackgroundPlay : PlayerPreferencesUiEvent
     data object ToggleRememberBrightnessLevel : PlayerPreferencesUiEvent
     data object ToggleRememberPlayerScreenOrientation : PlayerPreferencesUiEvent
     data class UpdatePreferredPlayerOrientation(val value: ScreenOrientation) : PlayerPreferencesUiEvent
+    data class UpdateVideoLandscapeOrientation(val value: VideoLandscapeOrientation) : PlayerPreferencesUiEvent
     data class UpdateDefaultPlaybackSpeed(val value: Float) : PlayerPreferencesUiEvent
     data class UpdateControlAutoHidePreset(val value: ControllerAutoHidePreset) : PlayerPreferencesUiEvent
     data class UpdateControlAutoHideTimeout(val value: Int) : PlayerPreferencesUiEvent
     data object ToggleDimVideoWhenControlsVisible : PlayerPreferencesUiEvent
+    data class UpdateControlsLayout(val value: PlayerControlsLayout) : PlayerPreferencesUiEvent
+    data class UpdateCenteredBottomTimeStyle(val value: CenteredBottomTimeStyle) : PlayerPreferencesUiEvent
+    data class UpdateCenteredBufferingStyle(val value: CenteredBufferingStyle) : PlayerPreferencesUiEvent
+    data object ToggleHideSingleVideoSkipControls : PlayerPreferencesUiEvent
+    data class UpdateVolumeBrightnessBarStyle(val value: VolumeBrightnessBarStyle) : PlayerPreferencesUiEvent
     data class MoveControl(val control: PlayerControl, val slot: PlayerControlSlot) : PlayerPreferencesUiEvent
 
     // offset 为 -1 上移、1 下移

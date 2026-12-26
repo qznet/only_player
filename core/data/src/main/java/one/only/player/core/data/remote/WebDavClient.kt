@@ -6,15 +6,23 @@ import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import one.only.player.core.common.Dispatcher
+import one.only.player.core.common.DispatcherType
 import one.only.player.core.model.RemoteFile
 import one.only.player.core.model.RemoteServer
 import one.only.player.core.model.ServerProtocol
@@ -22,10 +30,13 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 
 @Singleton
-class WebDavClient @Inject constructor() {
+class WebDavClient @Inject constructor(
+    @Dispatcher(DispatcherType.IO) private val ioDispatcher: CoroutineDispatcher,
+) {
 
     private val browseMutex = Mutex()
     private val directoryCache = LinkedHashMap<DirectoryCacheKey, DirectoryCacheEntry>()
+    private val activeDirectoryTokens = HashMap<DirectoryCacheKey, Any>()
     private val httpClients = LinkedHashMap<HttpClientKey, OkHttpClient>()
     private val playbackHttpClient = OkHttpClient.Builder()
         .followRedirects(true)
@@ -57,7 +68,7 @@ class WebDavClient @Inject constructor() {
         server: RemoteServer,
         directoryPath: String,
         forceRefresh: Boolean,
-    ): List<RemoteFile> {
+    ): List<RemoteFile> = withContext(ioDispatcher) {
         if (server.protocol != ServerProtocol.WEBDAV) {
             error("WebDavClient only supports WEBDAV protocol")
         }
@@ -73,37 +84,55 @@ class WebDavClient @Inject constructor() {
             directoryPath = normalizedPath,
         )
 
-        return browseMutex.withLock {
+        var requestToken: Any? = null
+        val (cachedFiles, client) = browseMutex.withLock {
             if (forceRefresh) {
                 directoryCache.remove(cacheKey)
             }
-
-            val cachedFiles = directoryCache[cacheKey]
+            val cached = directoryCache[cacheKey]
                 ?.takeIf { !forceRefresh && it.isFresh() }
                 ?.files
+            val httpClient = getHttpClient(server)
+            if (cached == null) {
+                requestToken = Any().also { activeDirectoryTokens[cacheKey] = it }
+            }
+            cached to httpClient
+        }
+        if (cachedFiles != null) return@withContext cachedFiles
 
-            if (cachedFiles != null) {
-                cachedFiles
-            } else {
-                val files = requestDirectory(
-                    server = server,
-                    baseUrl = baseUrl,
-                    normalizedPath = normalizedPath,
-                )
-                cacheDirectory(cacheKey, files)
-                files
+        try {
+            val files = requestDirectory(
+                client = client,
+                server = server,
+                baseUrl = baseUrl,
+                normalizedPath = normalizedPath,
+            )
+            browseMutex.withLock {
+                // 仅当前最新请求令牌可写入缓存，防止旧响应覆盖强制刷新结果。
+                if (activeDirectoryTokens[cacheKey] === requestToken) {
+                    cacheDirectory(cacheKey, files)
+                }
+            }
+            files
+        } finally {
+            withContext(NonCancellable) {
+                browseMutex.withLock {
+                    if (activeDirectoryTokens[cacheKey] === requestToken) {
+                        activeDirectoryTokens.remove(cacheKey)
+                    }
+                }
             }
         }
     }
 
     private fun requestDirectory(
+        client: OkHttpClient,
         server: RemoteServer,
         baseUrl: String,
         normalizedPath: String,
     ): List<RemoteFile> {
         val url = "$baseUrl$normalizedPath"
 
-        val client = getHttpClient(server)
         val requestBody = PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType())
         val requestBuilder = Request.Builder()
             .url(url)
@@ -218,7 +247,8 @@ class WebDavClient @Inject constructor() {
         val files = mutableListOf<RemoteFile>()
         var currentHref: String? = null
         var currentDisplayName: String? = null
-        var currentContentLength: Long = 0
+        var currentContentLength: Long? = null
+        var currentLastModifiedMs: Long? = null
         var currentContentType = ""
         var isCollection = false
         var inResponse = false
@@ -232,7 +262,8 @@ class WebDavClient @Inject constructor() {
                         inResponse = true
                         currentHref = null
                         currentDisplayName = null
-                        currentContentLength = 0
+                        currentContentLength = null
+                        currentLastModifiedMs = null
                         currentContentType = ""
                         isCollection = false
                     }
@@ -247,7 +278,8 @@ class WebDavClient @Inject constructor() {
                         when (currentTag) {
                             "href" -> currentHref = text
                             "displayname" -> currentDisplayName = text
-                            "getcontentlength" -> currentContentLength = text.toLongOrNull() ?: 0
+                            "getcontentlength" -> currentContentLength = text.toLongOrNull()?.takeIf { it >= 0L }
+                            "getlastmodified" -> currentLastModifiedMs = parseLastModifiedMs(text)
                             "getcontenttype" -> currentContentType = text
                         }
                     }
@@ -281,6 +313,7 @@ class WebDavClient @Inject constructor() {
                                         isDirectory = isCollection,
                                         size = currentContentLength,
                                         contentType = currentContentType,
+                                        lastModifiedMs = currentLastModifiedMs,
                                     ),
                                 )
                             }
@@ -293,6 +326,12 @@ class WebDavClient @Inject constructor() {
         }
 
         return files.sortedWith(compareByDescending<RemoteFile> { it.isDirectory }.thenBy { it.name })
+    }
+
+    private fun parseLastModifiedMs(value: String): Long? = try {
+        ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+    } catch (exception: DateTimeParseException) {
+        null
     }
 
     private fun normalizeResponsePath(

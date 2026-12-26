@@ -2,24 +2,29 @@ package one.only.player.feature.player.service.decoder
 
 import android.content.Context
 import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.text.TextOutput
 import one.only.player.feature.player.service.audio.AudioModeController
 import one.only.player.feature.player.service.audio.AudioPassthroughGateSink
 import one.only.player.feature.player.service.audio.DownmixAudioProcessor
 import one.only.player.feature.player.service.audio.PcmRoute
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegTextRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.renderer.NextTextRenderer
+import one.only.player.core.common.extensions.externalSubtitleFontFilesDir
+import one.only.player.feature.player.service.decoder.windows.WindowsMediaAudioRenderer
+import one.only.player.feature.player.service.decoder.windows.WindowsMediaVideoRenderer
 
 @OptIn(UnstableApi::class)
 class NormalizingRenderersFactory internal constructor(
@@ -28,6 +33,7 @@ class NormalizingRenderersFactory internal constructor(
     private val shouldUseAudioExtensionFallback: Boolean,
     private val audioModeController: AudioModeController,
     private val downmixNarrowRoute: Boolean,
+    private val shouldUseWindowsMediaFallback: Boolean,
 ) : NextRenderersFactory(context) {
 
     override fun buildVideoRenderers(
@@ -50,13 +56,29 @@ class NormalizingRenderersFactory internal constructor(
             .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
 
         val firstVideoRendererIndex = out.size
-        val hardwareRenderer = VideoEffectsRenderer(
+        lateinit var directRenderer: DirectVideoRenderer
+        val effectsRenderer = VideoEffectsRenderer(
             builder = newRendererBuilder(),
             eventHandler = eventHandler,
             eventListener = eventListener,
+            isDirectRendererEnabled = { directRenderer.state != Renderer.STATE_DISABLED },
         )
-        out.add(hardwareRenderer)
-        out.add(DolbyVisionVideoRenderer(newRendererBuilder()))
+        directRenderer = DirectVideoRenderer(
+            builder = newRendererBuilder(),
+            shouldUseVideoEffects = { effectsRenderer.hasVideoEffects },
+        )
+        out.add(effectsRenderer)
+        out.add(directRenderer)
+        if (shouldUseWindowsMediaFallback) {
+            out.add(
+                WindowsMediaVideoRenderer(
+                    allowedVideoJoiningTimeMs,
+                    eventHandler,
+                    eventListener,
+                    MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                ),
+            )
+        }
         if (extensionRendererMode == EXTENSION_RENDERER_MODE_OFF) return
 
         val softwareRenderer = FfmpegVideoRenderer(
@@ -90,6 +112,17 @@ class NormalizingRenderersFactory internal constructor(
         return AudioPassthroughGateSink(sink).also { audioModeController.attach(it) }
     }
 
+    override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>,
+    ) {
+        out.add(FfmpegTextRenderer(context, output, outputLooper, context.externalSubtitleFontFilesDir))
+        out.add(NextTextRenderer(output, outputLooper))
+    }
+
     override fun buildAudioRenderers(
         context: Context,
         extensionRendererMode: Int,
@@ -110,13 +143,8 @@ class NormalizingRenderersFactory internal constructor(
             eventListener,
             out,
         )
-        if (!shouldUseAudioExtensionFallback || extensionRendererMode != EXTENSION_RENDERER_MODE_OFF) return
-
-        out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
-        Log.i(TAG, "Loaded FfmpegAudioRenderer as audio fallback.")
-    }
-
-    private companion object {
-        private const val TAG = "NormalizingRenderersFactory"
+        if (shouldUseWindowsMediaFallback) {
+            out.add(WindowsMediaAudioRenderer(eventHandler, eventListener, audioSink))
+        }
     }
 }

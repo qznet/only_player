@@ -2,6 +2,7 @@ package one.only.player.feature.player.service
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
@@ -14,6 +15,8 @@ import one.only.player.feature.player.model.toVideoChapter
 enum class CustomCommands(val customAction: String) {
     ADD_SUBTITLE_TRACK(customAction = "ADD_SUBTITLE_TRACK"),
     REMOVE_SUBTITLE_TRACK(customAction = "REMOVE_SUBTITLE_TRACK"),
+    ADD_AUDIO_TRACK(customAction = "ADD_AUDIO_TRACK"),
+    REMOVE_AUDIO_TRACK(customAction = "REMOVE_AUDIO_TRACK"),
     PRECISE_SEEK_TO(customAction = "PRECISE_SEEK_TO"),
     SET_SKIP_SILENCE_ENABLED(customAction = "SET_SKIP_SILENCE_ENABLED"),
     GET_SKIP_SILENCE_ENABLED(customAction = "GET_SKIP_SILENCE_ENABLED"),
@@ -48,9 +51,14 @@ enum class CustomCommands(val customAction: String) {
 
         const val SUBTITLE_TRACK_URI_KEY = "subtitle_track_uri"
         const val SUBTITLE_MEDIA_ID_KEY = "subtitle_media_id"
+        const val AUDIO_TRACK_URI_KEY = "audio_track_uri"
+        const val AUDIO_TRACK_LABEL_KEY = "audio_track_label"
+        const val AUDIO_TRACK_ID_KEY = "audio_track_id"
+        const val AUDIO_MEDIA_ID_KEY = "audio_media_id"
         const val SEEK_POSITION_MS_KEY = "seek_position_ms"
         const val SEEK_WAS_APPLIED_KEY = "seek_was_applied"
         const val SKIP_SILENCE_ENABLED_KEY = "skip_silence_enabled"
+        const val VIDEO_OUTPUT_GENERATION_KEY = "video_output_generation"
         const val IS_SCRUBBING_MODE_ENABLED_KEY = "is_scrubbing_mode_enabled"
         const val IS_SEEK_PREVIEW_ENABLED_KEY = "is_seek_preview_enabled"
         const val PLAYBACK_SPEED_KEY = "playback_speed"
@@ -75,6 +83,7 @@ enum class CustomCommands(val customAction: String) {
         const val VIDEO_COLOR_STANDARD_KEY = "video_color_standard"
         const val VIDEO_COLOR_RANGE_KEY = "video_color_range"
         const val IS_VIDEO_HDR_KEY = "is_video_hdr"
+        const val IS_DIRECT_VIDEO_OUTPUT_KEY = "is_direct_video_output"
         const val IS_VIDEO_EFFECTS_AVAILABLE_KEY = "is_video_effects_available"
         const val IS_VIDEO_EFFECTS_ACTIVE_KEY = "is_video_effects_active"
         const val STALL_COUNT_KEY = "stall_count"
@@ -89,6 +98,8 @@ data class VideoFormatInfo(
     val width: Int,
     val height: Int,
     val isHdr: Boolean,
+    val colorTransfer: Int = C.INDEX_UNSET,
+    val isDirectMediaCodecOutput: Boolean = false,
 )
 
 data class PlaybackStallMetrics(
@@ -124,6 +135,30 @@ fun MediaController.removeSubtitleTrack(
         putString(CustomCommands.SUBTITLE_MEDIA_ID_KEY, mediaId)
     }
     return sendCustomCommand(CustomCommands.REMOVE_SUBTITLE_TRACK.sessionCommand, args)
+}
+
+fun MediaController.addAudioTrack(
+    uri: Uri,
+    label: String,
+    mediaId: String,
+): ListenableFuture<SessionResult> {
+    val args = Bundle().apply {
+        putString(CustomCommands.AUDIO_TRACK_URI_KEY, uri.toString())
+        putString(CustomCommands.AUDIO_TRACK_LABEL_KEY, label)
+        putString(CustomCommands.AUDIO_MEDIA_ID_KEY, mediaId)
+    }
+    return sendCustomCommand(CustomCommands.ADD_AUDIO_TRACK.sessionCommand, args)
+}
+
+fun MediaController.removeAudioTrack(
+    audioTrackId: String,
+    mediaId: String,
+): ListenableFuture<SessionResult> {
+    val args = Bundle().apply {
+        putString(CustomCommands.AUDIO_TRACK_ID_KEY, audioTrackId)
+        putString(CustomCommands.AUDIO_MEDIA_ID_KEY, mediaId)
+    }
+    return sendCustomCommand(CustomCommands.REMOVE_AUDIO_TRACK.sessionCommand, args)
 }
 
 suspend fun MediaController.setSkipSilenceEnabled(isEnabled: Boolean) {
@@ -263,6 +298,8 @@ suspend fun MediaController.getVideoFormatInfo(): VideoFormatInfo? {
         width = result.extras.getInt(CustomCommands.VIDEO_WIDTH_KEY),
         height = result.extras.getInt(CustomCommands.VIDEO_HEIGHT_KEY),
         isHdr = result.extras.getBoolean(CustomCommands.IS_VIDEO_HDR_KEY),
+        colorTransfer = result.extras.getInt(CustomCommands.VIDEO_COLOR_TRANSFER_KEY, C.INDEX_UNSET),
+        isDirectMediaCodecOutput = result.extras.getBoolean(CustomCommands.IS_DIRECT_VIDEO_OUTPUT_KEY),
     )
 }
 

@@ -19,6 +19,8 @@ object PlayerDebugCommandBridge {
     const val ACTION_SHOW_SPEED = "show_speed"
     const val ACTION_SHOW_AUDIO = "show_audio"
     const val ACTION_SHOW_SUBTITLE = "show_subtitle"
+    const val ACTION_SHOW_SUBTITLE_STYLE = "show_subtitle_style"
+    const val ACTION_SUBTITLE_SAVE = "subtitle.save"
     const val ACTION_LOCK = "lock"
     const val ACTION_UNLOCK = "unlock"
     const val ACTION_TOGGLE_LOCK = "toggle_lock"
@@ -45,6 +47,16 @@ object PlayerDebugCommandBridge {
     const val ACTION_PANEL_RESIZE = "panel_resize"
     const val ACTION_PANEL_MOVE = "panel_move"
     const val ACTION_PANEL_STATE = "panel_state"
+    const val ACTION_SHOW_CAST = "show_cast"
+    const val ACTION_CAST_CONNECT = "cast.connect"
+    const val ACTION_CAST_DISCONNECT = "cast.disconnect"
+    const val ACTION_CAST_STATE = "cast.state"
+    const val ACTION_CAST_VOLUME = "cast.volume"
+    const val ACTION_AB_LOOP_ENABLE = "ab_loop.enable"
+    const val ACTION_AB_LOOP_DISABLE = "ab_loop.disable"
+    const val ACTION_AB_LOOP_SET = "ab_loop.set"
+    const val ACTION_AB_LOOP_STATE = "ab_loop.state"
+    const val ACTION_AB_LOOP_COLLAPSE = "ab_loop.collapse"
 
     private val mainHandler = Handler(Looper.getMainLooper())
 

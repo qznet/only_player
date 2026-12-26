@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,14 +34,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.only.player.core.common.Logger
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppIconButton as IconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.withBottomFallback
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -78,6 +80,8 @@ fun LogsScreen(
         isLoading = false
     }
 
+    val scrollState = rememberScrollState()
+
     AppScaffold(
         topBar = {
             AppTopAppBar(
@@ -94,27 +98,27 @@ fun LogsScreen(
                             contentDescription = stringResource(R.string.navigate_up),
                         )
                     }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { scope.launch { context.shareLogs() } },
-                        enabled = hasLogs,
-                        modifier = Modifier.testTag("button_logs_share"),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Share,
-                            contentDescription = stringResource(R.string.share_logs),
-                            tint = MiuixTheme.colorScheme.onBackground,
-                        )
-                    }
                     IconButton(
                         onClick = { saveLogsLauncher.launch(LOG_EXPORT_FILE_NAME) },
-                        enabled = hasLogs,
+                        isEnabled = hasLogs,
                         modifier = Modifier.testTag("button_logs_save"),
                     ) {
                         Icon(
                             imageVector = AppIcons.Save,
                             contentDescription = stringResource(R.string.save_logs),
+                            tint = MiuixTheme.colorScheme.onBackground,
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { scope.launch { context.shareLogs() } },
+                        isEnabled = hasLogs,
+                        modifier = Modifier.testTag("button_logs_share"),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Share,
+                            contentDescription = stringResource(R.string.share_logs),
                             tint = MiuixTheme.colorScheme.onBackground,
                         )
                     }
@@ -133,7 +137,7 @@ fun LogsScreen(
                                 ).show()
                             }
                         },
-                        enabled = hasLogs,
+                        isEnabled = hasLogs,
                         modifier = Modifier.testTag("button_logs_clear"),
                     ) {
                         Icon(
@@ -146,29 +150,36 @@ fun LogsScreen(
             )
         },
     ) { innerPadding ->
+        val contentPadding = innerPadding.withBottomFallback()
+        Box(modifier = Modifier.fillMaxSize()) {
             TvInitialFocusColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                .padding(innerPadding.withBottomFallback())
-                .padding(top = PageContentTopPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            when {
-                isLoading -> Text(text = stringResource(R.string.logs_loading))
-                !hasLogs -> Text(text = stringResource(R.string.no_logs))
-                else -> logPreview.toLogEntries().forEach { entry ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = entry,
-                            fontFamily = FontFamily.Monospace,
-                            style = MiuixTheme.textStyles.footnote1,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                    .verticalScroll(state = scrollState)
+                    .padding(contentPadding)
+                    .padding(top = PageContentTopPadding)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    isLoading -> Text(text = stringResource(R.string.logs_loading))
+                    !hasLogs -> Text(text = stringResource(R.string.no_logs))
+                    else -> logPreview.toLogEntries().forEach { entry ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = entry,
+                                fontFamily = FontFamily.Monospace,
+                                style = MiuixTheme.textStyles.footnote1,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
                     }
                 }
             }
+            AppVerticalScrollbar(
+                state = scrollState,
+                contentPadding = contentPadding,
+            )
         }
     }
 }

@@ -7,19 +7,28 @@ import kotlinx.coroutines.runBlocking
 import one.only.player.core.common.AppLanguageManager
 import one.only.player.core.common.AppThemeMode
 import one.only.player.core.common.AppThemeModeManager
+import one.only.player.core.model.AppIconStyle
+import one.only.player.core.model.AppScale
 import one.only.player.core.model.ApplicationPreferences
 import one.only.player.core.model.AudioEqualizerBand
 import one.only.player.core.model.AudioEqualizerBuiltInPreset
 import one.only.player.core.model.AudioEqualizerPreset
+import one.only.player.core.model.CenteredBottomTimeStyle
+import one.only.player.core.model.CenteredBufferingStyle
 import one.only.player.core.model.ControllerAutoHidePreset
+import one.only.player.core.model.CustomPictureInPictureStyle
 import one.only.player.core.model.DecoderPriority
 import one.only.player.core.model.DoubleTapGesture
 import one.only.player.core.model.Font
+import one.only.player.core.model.HyperOsBottomBarDefaults
+import one.only.player.core.model.NavigationBarStyle
 import one.only.player.core.model.PictureInPictureMode
 import one.only.player.core.model.PlayerControl
 import one.only.player.core.model.PlayerControlSlot
 import one.only.player.core.model.PlayerControlsArrangement
+import one.only.player.core.model.PlayerControlsLayout
 import one.only.player.core.model.PlayerPreferences
+import one.only.player.core.model.PopupMenuStyle
 import one.only.player.core.model.Resume
 import one.only.player.core.model.ScreenOrientation
 import one.only.player.core.model.StoragePath
@@ -27,8 +36,11 @@ import one.only.player.core.model.SubtitleColor
 import one.only.player.core.model.SubtitleEdgeStyle
 import one.only.player.core.model.ThemeConfig
 import one.only.player.core.model.ThumbnailGenerationStrategy
+import one.only.player.core.model.TopBarStyle
 import one.only.player.core.model.UpdateChannel
 import one.only.player.core.model.VideoFilterPreset
+import one.only.player.core.model.VideoLandscapeOrientation
+import one.only.player.core.model.VolumeBrightnessBarStyle
 import one.only.player.core.model.toAudioEqualizerPreset
 import one.only.player.core.model.toVideoFilterPreset
 import one.only.player.core.model.withAudioEqualizerBandLevel
@@ -100,17 +112,45 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "appearance.dynamic_colors" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldUseDynamicColors = isEnabled)
         }
+        "appearance.icon_style" -> {
+            val style = enumValue<AppIconStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updateApplicationPreferences { it.copy(appIconStyle = style) }
+        }
         "appearance.title_long_press_home" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldNavigateHomeOnTitleLongPress = isEnabled)
         }
-        "appearance.floating_navigation_bar" -> updateApplicationBoolean(value) { preferences, isEnabled ->
-            preferences.copy(shouldUseFloatingNavigationBar = isEnabled)
+        "appearance.top_bar_style" -> {
+            val style = enumValue<TopBarStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updateApplicationPreferences { it.copy(topBarStyle = style) }
+        }
+        "appearance.hyperos_bottom_bar_width" -> {
+            val percent = value.requiredInt(EXTRA_VALUE)
+            require(percent in HyperOsBottomBarDefaults.widthPercentRange) { "Bottom bar width must be between 70 and 100 percent" }
+            preferencesRepository().updateApplicationPreferences { it.copy(hyperOsBottomBarWidthPercent = percent) }
+        }
+        "appearance.hyperos_bottom_bar_height" -> {
+            val heightDp = value.requiredInt(EXTRA_VALUE)
+            require(heightDp in HyperOsBottomBarDefaults.heightDpRange) { "Bottom bar height must be between 54 and 88 dp" }
+            preferencesRepository().updateApplicationPreferences { it.copy(hyperOsBottomBarHeightDp = heightDp) }
+        }
+        "appearance.navigation_bar_style" -> {
+            val style = enumValue<NavigationBarStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updateApplicationPreferences { it.copy(navigationBarStyle = style) }
+        }
+        "appearance.popup_menu_style" -> {
+            val style = enumValue<PopupMenuStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updateApplicationPreferences { it.copy(popupMenuStyle = style) }
         }
         "appearance.top_bar_blur" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldBlurTopBar = isEnabled)
         }
-        "appearance.floating_navigation_bar_blur" -> updateApplicationBoolean(value) { preferences, isEnabled ->
-            preferences.copy(shouldBlurFloatingNavigationBar = isEnabled)
+        "appearance.navigation_bar_blur" -> updateApplicationBoolean(value) { preferences, isEnabled ->
+            preferences.copy(shouldBlurNavigationBar = isEnabled)
+        }
+        "appearance.app_scale" -> {
+            val scale = value.requiredFloat(EXTRA_VALUE)
+            require(scale.isFinite() && scale in AppScale.MIN..AppScale.MAX) { "App scale must be between 0.8 and 1.2" }
+            preferencesRepository().updateApplicationPreferences { it.copy(appScale = AppScale.quantize(scale)) }
         }
         "appearance.predictive_back" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldEnablePredictiveBack = isEnabled)
@@ -162,11 +202,30 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "player.dim_video_controls" -> updatePlayerBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldDimVideoWhenControlsVisible = isEnabled)
         }
+        "player.controls_layout" -> {
+            val layout = enumValue<PlayerControlsLayout>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updatePlayerPreferences { it.copy(controlsLayout = layout) }
+        }
+        "player.centered_bottom_time_style" -> {
+            val style = enumValue<CenteredBottomTimeStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updatePlayerPreferences { it.copy(centeredBottomTimeStyle = style) }
+        }
+        "player.centered_buffering_style" -> {
+            val style = enumValue<CenteredBufferingStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updatePlayerPreferences { it.copy(centeredBufferingStyle = style) }
+        }
+        "player.hide_single_video_skip_controls" -> updatePlayerBoolean(value) { preferences, isEnabled ->
+            preferences.copy(shouldHideSingleVideoSkipControls = isEnabled)
+        }
         "player.screen_orientation" -> {
             val orientation = enumValue<ScreenOrientation>(value.requiredString(EXTRA_VALUE))
             preferencesRepository().updatePlayerPreferences {
                 it.copy(playerScreenOrientation = orientation, lastPlayerScreenOrientation = null)
             }
+        }
+        "player.video_landscape_orientation" -> {
+            val orientation = enumValue<VideoLandscapeOrientation>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updatePlayerPreferences { it.copy(videoLandscapeOrientation = orientation) }
         }
         "player.remember_orientation" -> updatePlayerBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldRememberPlayerScreenOrientation = isEnabled, lastPlayerScreenOrientation = null)
@@ -190,6 +249,10 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "player.pip_mode" -> {
             val mode = enumValue<PictureInPictureMode>(value.requiredString(EXTRA_VALUE))
             preferencesRepository().updatePlayerPreferences { it.copy(pictureInPictureMode = mode) }
+        }
+        "player.custom_pip_style" -> {
+            val style = enumValue<CustomPictureInPictureStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updatePlayerPreferences { it.copy(customPictureInPictureStyle = style) }
         }
         "player.control_slot" -> {
             val control = enumValue<PlayerControl>(value.requiredString(EXTRA_NAME))
@@ -216,6 +279,10 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "gesture.volume" -> updatePlayerBoolean(value) { preferences, isEnabled -> preferences.copy(isVolumeSwipeGestureEnabled = isEnabled) }
         "gesture.volume_sensitivity" -> updatePlayerFloat(value) { preferences, floatValue ->
             preferences.copy(volumeGestureSensitivity = floatValue.coerceIn(0.1f, 2.0f))
+        }
+        "player.volume_brightness_bar_style" -> {
+            val style = enumValue<VolumeBrightnessBarStyle>(value.requiredString(EXTRA_VALUE))
+            preferencesRepository().updatePlayerPreferences { it.copy(volumeBrightnessBarStyle = style) }
         }
         "gesture.double_tap" -> {
             val gesture = enumValue<DoubleTapGesture>(value.requiredString(EXTRA_VALUE))
@@ -308,6 +375,7 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "subtitle.language" -> updatePlayerString(value) { preferences, stringValue -> preferences.copy(preferredSubtitleLanguage = stringValue) }
         "subtitle.font" -> {
             val font = enumValue<Font>(value.requiredString(EXTRA_VALUE))
+            subtitleFontRepository().selectFont(null)
             preferencesRepository().updatePlayerPreferences { it.copy(subtitleFont = font) }
         }
         "subtitle.bold" -> updatePlayerBoolean(value) { preferences, isEnabled -> preferences.copy(shouldUseBoldSubtitleText = isEnabled) }
@@ -361,9 +429,8 @@ internal suspend fun DebugCommandEntryPoint.toggleSetting(target: String?) {
     when (target) {
         "appearance.dynamic_colors" -> toggleApplication { it.copy(shouldUseDynamicColors = !it.shouldUseDynamicColors) }
         "appearance.title_long_press_home" -> toggleApplication { it.copy(shouldNavigateHomeOnTitleLongPress = !it.shouldNavigateHomeOnTitleLongPress) }
-        "appearance.floating_navigation_bar" -> toggleApplication { it.copy(shouldUseFloatingNavigationBar = !it.shouldUseFloatingNavigationBar) }
         "appearance.top_bar_blur" -> toggleApplication { it.copy(shouldBlurTopBar = !it.shouldBlurTopBar) }
-        "appearance.floating_navigation_bar_blur" -> toggleApplication { it.copy(shouldBlurFloatingNavigationBar = !it.shouldBlurFloatingNavigationBar) }
+        "appearance.navigation_bar_blur" -> toggleApplication { it.copy(shouldBlurNavigationBar = !it.shouldBlurNavigationBar) }
         "appearance.predictive_back" -> toggleApplication { it.copy(shouldEnablePredictiveBack = !it.shouldEnablePredictiveBack) }
         "appearance.show_cloud_tab" -> toggleApplication { it.copy(shouldShowCloudTab = !it.shouldShowCloudTab) }
         "media.mark_last_played" -> toggleApplication { it.copy(shouldMarkLastPlayedMedia = !it.shouldMarkLastPlayedMedia) }
@@ -378,6 +445,9 @@ internal suspend fun DebugCommandEntryPoint.toggleSetting(target: String?) {
         "player.background_play" -> togglePlayer { it.copy(shouldAutoPlayInBackground = !it.shouldAutoPlayInBackground) }
         "player.remember_brightness" -> togglePlayer { it.copy(shouldRememberPlayerBrightness = !it.shouldRememberPlayerBrightness) }
         "player.dim_video_controls" -> togglePlayer { it.copy(shouldDimVideoWhenControlsVisible = !it.shouldDimVideoWhenControlsVisible) }
+        "player.hide_single_video_skip_controls" -> togglePlayer {
+            it.copy(shouldHideSingleVideoSkipControls = !it.shouldHideSingleVideoSkipControls)
+        }
         "gesture.seek" -> togglePlayer { it.copy(shouldUseSeekControls = !it.shouldUseSeekControls) }
         "gesture.seek_preview_frame" -> togglePlayer { it.copy(isSeekPreviewFrameEnabled = !it.isSeekPreviewFrameEnabled) }
         "gesture.brightness" -> togglePlayer { it.copy(isBrightnessSwipeGestureEnabled = !it.isBrightnessSwipeGestureEnabled) }

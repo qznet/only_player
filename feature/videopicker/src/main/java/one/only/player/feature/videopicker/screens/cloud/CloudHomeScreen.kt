@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -42,28 +44,33 @@ import one.only.player.core.model.RemoteServer
 import one.only.player.core.model.ServerProtocol
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppDialog
+import one.only.player.core.ui.components.AppDialogHost
+import one.only.player.core.ui.components.AppIconButton as IconButton
+import one.only.player.core.ui.components.AppPopupMenu
+import one.only.player.core.ui.components.AppPopupMenuItem
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CancelButton
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.components.PreferenceSwitch
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.withBottomFallback
+import one.only.player.feature.videopicker.composables.MediaMessageActionButton
 import one.only.player.feature.videopicker.composables.MediaMessageState
 import one.only.player.feature.videopicker.composables.RequestLocalNetworkPermissionIfNeeded
 import one.only.player.feature.videopicker.composables.rememberLocalNetworkPermissionState
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.menu.WindowDropdownMenu
+import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -113,6 +120,7 @@ internal fun CloudHomeScreen(
     var editingServer: RemoteServer? by remember { mutableStateOf(null) }
     var deletingServer: RemoteServer? by remember { mutableStateOf(null) }
     val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
 
     AppScaffold(
         topBar = {
@@ -144,28 +152,37 @@ internal fun CloudHomeScreen(
         ) {
             val contentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp).withBottomFallback()
             if (uiState.servers.isEmpty()) {
-                EmptyCloudHomeContent(contentPadding = contentPadding)
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize(),
+                EmptyCloudHomeContent(
                     contentPadding = contentPadding,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(uiState.servers, key = { it.id }) { server ->
-                        ServerListItem(
-                            server = server,
-                            onClick = { onServerClick(server.id) },
-                            onEditClick = { editingServer = server },
-                            onDeleteClick = { deletingServer = server },
-                        )
+                    onAddServerClick = { shouldShowAddDialog = true },
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = contentPadding,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(uiState.servers, key = { it.id }) { server ->
+                            ServerListItem(
+                                server = server,
+                                onClick = { onServerClick(server.id) },
+                                onEditClick = { editingServer = server },
+                                onDeleteClick = { deletingServer = server },
+                            )
+                        }
                     }
+                    AppVerticalScrollbar(
+                        state = listState,
+                        contentPadding = contentPadding,
+                    )
                 }
             }
         }
     }
 
-    if (shouldShowAddDialog) {
+    AppDialogHost(dialog = Unit.takeIf { shouldShowAddDialog }) {
         AddEditServerDialog(
             server = null,
             onDismiss = { shouldShowAddDialog = false },
@@ -176,7 +193,7 @@ internal fun CloudHomeScreen(
         )
     }
 
-    editingServer?.let { server ->
+    AppDialogHost(dialog = editingServer) { server ->
         AddEditServerDialog(
             server = server,
             onDismiss = { editingServer = null },
@@ -213,11 +230,21 @@ internal fun CloudHomeScreen(
 @Composable
 private fun EmptyCloudHomeContent(
     contentPadding: PaddingValues,
+    onAddServerClick: () -> Unit,
 ) {
     MediaMessageState(
         icon = AppIcons.Cloud,
         title = stringResource(R.string.no_servers_configured),
+        message = stringResource(R.string.empty_cloud_servers_hint),
         contentPadding = contentPadding,
+        action = {
+            MediaMessageActionButton(
+                text = stringResource(R.string.add_server),
+                icon = AppIcons.Add,
+                onClick = onAddServerClick,
+                testTag = "btn_cloud_empty_add_server",
+            )
+        },
     )
 }
 
@@ -308,17 +335,8 @@ private fun AddEditServerDialog(
     var isProxyEnabled by rememberSaveable { mutableStateOf(server?.isProxyEnabled ?: false) }
     var proxyHost by rememberSaveable { mutableStateOf(server?.proxyHost ?: "") }
     var proxyPort by rememberSaveable { mutableStateOf(server?.proxyPort?.toString() ?: "") }
-    val protocolItems = remember(protocol) {
-        ServerProtocol.entries.map { item ->
-            DropdownItem(
-                text = item.name,
-                selected = item == protocol,
-                onClick = { protocol = item },
-            )
-        }
-    }
-
     AppDialog(
+        modifier = Modifier.testTag("dialog_cloud_server"),
         onDismissRequest = onDismiss,
         title = stringResource(
             if (isEditing) R.string.edit_server else R.string.add_server,
@@ -330,19 +348,14 @@ private fun AddEditServerDialog(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                WindowDropdownMenu(
-                    entries = listOf(DropdownEntry(items = protocolItems)),
-                    title = stringResource(R.string.server_protocol),
-                    summary = protocol.name,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                ServerProtocolPreference(protocol = protocol, onSelect = { protocol = it })
 
                 TextField(
                     value = name,
                     onValueChange = { name = it },
                     label = stringResource(R.string.server_name),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("input_cloud_server_name"),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextField(
@@ -350,7 +363,7 @@ private fun AddEditServerDialog(
                         onValueChange = { host = it },
                         label = stringResource(R.string.server_host),
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("input_cloud_server_host"),
                     )
                     TextField(
                         value = port,
@@ -358,7 +371,7 @@ private fun AddEditServerDialog(
                         label = stringResource(R.string.server_port),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(140.dp),
+                        modifier = Modifier.width(140.dp).testTag("input_cloud_server_port"),
                     )
                 }
                 TextField(
@@ -366,7 +379,7 @@ private fun AddEditServerDialog(
                     onValueChange = { path = it },
                     label = stringResource(R.string.server_path),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("input_cloud_server_path"),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextField(
@@ -374,7 +387,7 @@ private fun AddEditServerDialog(
                         onValueChange = { username = it },
                         label = stringResource(R.string.server_username),
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("input_cloud_server_username"),
                     )
                     TextField(
                         value = password,
@@ -382,11 +395,12 @@ private fun AddEditServerDialog(
                         label = stringResource(R.string.server_password),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("input_cloud_server_password"),
                     )
                 }
 
                 PreferenceSwitch(
+                    modifier = Modifier.squircleClip(16.dp).testTag("switch_cloud_server_proxy"),
                     title = stringResource(R.string.proxy_settings),
                     isChecked = isProxyEnabled,
                     onClick = { isProxyEnabled = !isProxyEnabled },
@@ -398,7 +412,7 @@ private fun AddEditServerDialog(
                             onValueChange = { proxyHost = it },
                             label = stringResource(R.string.proxy_host),
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).testTag("input_cloud_server_proxy_host"),
                         )
                         TextField(
                             value = proxyPort,
@@ -406,7 +420,7 @@ private fun AddEditServerDialog(
                             label = stringResource(R.string.proxy_port),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.width(140.dp),
+                            modifier = Modifier.width(140.dp).testTag("input_cloud_server_proxy_port"),
                         )
                     }
                 }
@@ -437,5 +451,44 @@ private fun AddEditServerDialog(
             )
         },
         dismissButton = { CancelButton(onClick = onDismiss) },
+    )
+}
+
+@Composable
+private fun ServerProtocolPreference(
+    protocol: ServerProtocol,
+    onSelect: (ServerProtocol) -> Unit,
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    var isHeld by remember { mutableStateOf(false) }
+    BasicComponent(
+        title = stringResource(R.string.server_protocol),
+        summary = protocol.name,
+        modifier = Modifier.squircleClip(16.dp).testTag("item_cloud_server_protocol"),
+        role = Role.DropdownList,
+        holdDownState = isHeld,
+        onClick = {
+            isExpanded = !isExpanded
+            if (isExpanded) isHeld = true
+        },
+        endActions = {
+            DropdownArrowEndAction(MiuixTheme.colorScheme.onSurfaceVariantActions)
+            AppPopupMenu(
+                expanded = isExpanded,
+                onDismissRequest = { isExpanded = false },
+                onDismissFinished = { isHeld = false },
+                useWindowHost = true,
+                groups = listOf(
+                    ServerProtocol.entries.map { item ->
+                        AppPopupMenuItem(
+                            text = item.name,
+                            testTag = "option_cloud_server_protocol_${item.name.lowercase()}",
+                            isSelected = protocol == item,
+                            onClick = { onSelect(item) },
+                        )
+                    },
+                ),
+            )
+        },
     )
 }

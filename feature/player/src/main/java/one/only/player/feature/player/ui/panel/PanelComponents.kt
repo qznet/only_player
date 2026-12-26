@@ -1,6 +1,7 @@
 package one.only.player.feature.player.ui.panel
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -23,13 +25,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import one.only.player.core.ui.components.AppSwitch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
-import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.Symbol as MiuixSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -55,6 +57,7 @@ fun PanelOptionRow(
     isEnabled: Boolean = true,
     description: String? = null,
     maxTextLines: Int = if (description == null) 2 else 1,
+    trailingContent: (@Composable (Color) -> Unit)? = null,
 ) {
     val tokens = rememberPlayerPanelTokens()
     val shape = tokens.optionShape
@@ -75,43 +78,61 @@ fun PanelOptionRow(
             .fillMaxWidth()
             .clip(shape)
             .background(containerColor)
+            .then(
+                if (!isSelected) {
+                    Modifier.border(1.dp, tokens.itemBorderColor, shape)
+                } else {
+                    Modifier
+                },
+            )
             .selectable(
                 selected = isSelected,
                 enabled = isEnabled,
                 onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = tokens.itemVerticalPadding),
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 16.dp, vertical = tokens.itemVerticalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MiuixText(
-                text = text,
-                color = contentColor,
-                style = MiuixTheme.textStyles.body1,
-                maxLines = maxTextLines,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (description != null) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 MiuixText(
-                    text = description,
-                    color = contentColor.copy(alpha = 0.7f),
-                    style = MiuixTheme.textStyles.body2,
-                    maxLines = 1,
+                    text = text,
+                    color = contentColor,
+                    style = MiuixTheme.textStyles.body1,
+                    maxLines = maxTextLines,
                     overflow = TextOverflow.Ellipsis,
+                )
+                if (description != null) {
+                    MiuixText(
+                        text = description,
+                        color = contentColor.copy(alpha = 0.7f),
+                        style = MiuixTheme.textStyles.body2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (isSelected) {
+                MiuixSymbol(
+                    symbol = MiuixIcons.Symbol.Ok,
+                    contentDescription = null,
+                    tint = checkTint,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
-        if (isSelected) {
-            MiuixIcon(
-                imageVector = MiuixIcons.Basic.Check,
-                contentDescription = null,
-                tint = checkTint,
-                modifier = Modifier.size(20.dp),
-            )
+        if (trailingContent != null) {
+            Row(modifier = Modifier.padding(end = 4.dp)) {
+                trailingContent(contentColor)
+            }
         }
     }
 }

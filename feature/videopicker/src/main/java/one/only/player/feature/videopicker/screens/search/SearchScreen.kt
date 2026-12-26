@@ -2,7 +2,6 @@ package one.only.player.feature.videopicker.screens.search
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,8 +49,10 @@ import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Video
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppDialog
+import one.only.player.core.ui.components.AppIconButton as IconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppSmallTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CancelButton
 import one.only.player.core.ui.components.CardListItem
 import one.only.player.core.ui.components.DoneButton
@@ -62,6 +63,7 @@ import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.plus
 import one.only.player.core.ui.extensions.subtractBottomPadding
 import one.only.player.core.ui.extensions.withBottomFallback
+import one.only.player.core.ui.navigation.MiuixBackHandler
 import one.only.player.core.ui.theme.OnlyPlayerTheme
 import one.only.player.feature.videopicker.composables.AddToPlaylistDialog
 import one.only.player.feature.videopicker.composables.FolderItem
@@ -72,12 +74,12 @@ import one.only.player.feature.videopicker.composables.MenuAction
 import one.only.player.feature.videopicker.composables.MenuActionsPopup
 import one.only.player.feature.videopicker.composables.RenameDialog
 import one.only.player.feature.videopicker.composables.VideoInfoDialog
+import one.only.player.feature.videopicker.composables.rememberIdleVisibleItemKeys
 import one.only.player.feature.videopicker.state.SelectedVideo
 import one.only.player.feature.videopicker.state.SelectionManager
 import one.only.player.feature.videopicker.state.rememberSelectionManager
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -118,7 +120,7 @@ internal fun SearchScreen(
     var shouldShowDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
     var shouldShowSelectionMenu by rememberSaveable { mutableStateOf(false) }
     var pendingPlaylistSelection by remember { mutableStateOf<Pair<List<Video>, List<Folder>>?>(null) }
-    val rootFolder = uiState.searchResults.asRootFolder()
+    val rootFolder = remember(uiState.searchResults) { uiState.searchResults.asRootFolder() }
     val selectedVideos = remember(selectionManager.selectedVideos, rootFolder) {
         selectionManager.selectedVideos.mapNotNull { selectedVideo ->
             rootFolder.allMediaList.firstOrNull { video -> video.uriString == selectedVideo.uriString }
@@ -161,6 +163,7 @@ internal fun SearchScreen(
                     onQueryChange = { onEvent(SearchUiEvent.OnQueryChange(it)) },
                     onSearch = { onEvent(SearchUiEvent.OnSearch(uiState.query)) },
                     onClose = onNavigateUp,
+                    isStandalonePage = true,
                 )
             } else {
                 AppSmallTopAppBar(
@@ -178,13 +181,28 @@ internal fun SearchScreen(
                                 tint = MiuixTheme.colorScheme.onBackground,
                             )
                         }
+                        if (selectionManager.isSingleVideoSelected) {
+                            IconButton(
+                                onClick = {
+                                    val video = selectedVideos.firstOrNull() ?: return@IconButton
+                                    showInfoActionFor = video
+                                    selectionManager.exitSelectionMode()
+                                },
+                                modifier = Modifier.testTag("btn_search_selection_info"),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Info,
+                                    contentDescription = stringResource(id = R.string.info),
+                                    tint = MiuixTheme.colorScheme.onBackground,
+                                )
+                            }
+                        }
                     },
                     actions = {
                         IconButton(
                             onClick = {
                                 if (selectedItemsSize != totalItemsSize) {
-                                    rootFolder.folderList.forEach { selectionManager.selectFolder(it) }
-                                    rootFolder.mediaList.forEach { selectionManager.selectVideo(it) }
+                                    selectionManager.selectAll(rootFolder.folderList, rootFolder.mediaList)
                                 } else {
                                     selectionManager.exitSelectionMode()
                                 }
@@ -204,22 +222,6 @@ internal fun SearchScreen(
                                 },
                                 tint = MiuixTheme.colorScheme.onBackground,
                             )
-                        }
-                        if (selectionManager.isSingleVideoSelected) {
-                            IconButton(
-                                onClick = {
-                                    val video = selectedVideos.firstOrNull() ?: return@IconButton
-                                    showInfoActionFor = video
-                                    selectionManager.exitSelectionMode()
-                                },
-                                modifier = Modifier.testTag("btn_search_selection_info"),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Info,
-                                    contentDescription = stringResource(id = R.string.info),
-                                    tint = MiuixTheme.colorScheme.onBackground,
-                                )
-                            }
                         }
                         val primaryActions = searchSelectionPrimaryActions(
                             selectionManager = selectionManager,
@@ -242,22 +244,24 @@ internal fun SearchScreen(
                         val deleteMenuAction = searchSelectionDeleteAction(
                             onDeleteRequest = { shouldShowDeleteConfirmation = true },
                         )
-                        IconButton(
-                            onClick = { shouldShowSelectionMenu = true },
-                            holdDownState = shouldShowSelectionMenu,
-                            modifier = Modifier.testTag("btn_search_selection_more"),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.MoreVert,
-                                contentDescription = stringResource(id = R.string.more_actions),
-                                tint = MiuixTheme.colorScheme.onBackground,
+                        Box {
+                            IconButton(
+                                onClick = { shouldShowSelectionMenu = true },
+                                isHeldDown = shouldShowSelectionMenu,
+                                modifier = Modifier.testTag("btn_search_selection_more"),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.MoreVert,
+                                    contentDescription = stringResource(id = R.string.more_actions),
+                                    tint = MiuixTheme.colorScheme.onBackground,
+                                )
+                            }
+                            MenuActionsPopup(
+                                expanded = shouldShowSelectionMenu,
+                                onDismissRequest = { shouldShowSelectionMenu = false },
+                                groups = listOf(primaryActions, overflowActions, listOf(deleteMenuAction)),
                             )
                         }
-                        MenuActionsPopup(
-                            expanded = shouldShowSelectionMenu,
-                            onDismissRequest = { shouldShowSelectionMenu = false },
-                            groups = listOf(primaryActions, overflowActions, listOf(deleteMenuAction)),
-                        )
                     },
                 )
             }
@@ -288,6 +292,7 @@ internal fun SearchScreen(
                 } else {
                     SearchResultsContent(
                         searchResults = uiState.searchResults,
+                        rootFolder = rootFolder,
                         preferences = uiState.preferences,
                         isSearching = uiState.isSearching,
                         contentPadding = updatedScaffoldPadding,
@@ -301,7 +306,7 @@ internal fun SearchScreen(
         }
     }
 
-    BackHandler(enabled = selectionManager.isInSelectionMode) {
+    MiuixBackHandler(enabled = selectionManager.isInSelectionMode) {
         selectionManager.exitSelectionMode()
     }
 
@@ -388,65 +393,79 @@ private fun SuggestionsContent(
     } else {
         contentPadding
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp) + listContentPadding,
-    ) {
-        if (searchHistory.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ListSectionTitle(
-                        text = stringResource(R.string.recent_searches),
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 8.dp),
-                    )
-                    TextButton(
-                        text = stringResource(R.string.clear_history),
-                        onClick = onClearHistory,
+    val listState = rememberLazyListState()
+    val idleVisibleKeys by rememberIdleVisibleItemKeys(listState)
+    val scrollbarPadding = PaddingValues(top = 8.dp) + contentPadding
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            contentPadding = PaddingValues(top = 8.dp) + listContentPadding,
+        ) {
+            if (searchHistory.isNotEmpty()) {
+                item(key = "header_history", contentType = "section_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ListSectionTitle(
+                            text = stringResource(R.string.recent_searches),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 8.dp),
+                        )
+                        TextButton(
+                            text = stringResource(R.string.clear_history),
+                            onClick = onClearHistory,
+                        )
+                    }
+                }
+                items(
+                    items = searchHistory,
+                    key = { "history_$it" },
+                    contentType = { "search_history" },
+                ) { query ->
+                    SearchHistoryItem(
+                        query = query,
+                        onClick = { onHistoryItemClick(query) },
+                        onRemove = { onRemoveHistoryItem(query) },
                     )
                 }
             }
-            items(
-                items = searchHistory,
-                key = { "history_$it" },
-            ) { query ->
-                SearchHistoryItem(
-                    query = query,
-                    onClick = { onHistoryItemClick(query) },
-                    onRemove = { onRemoveHistoryItem(query) },
-                )
-            }
-        }
 
-        if (popularFolders.isNotEmpty()) {
-            item {
-                ListSectionTitle(
-                    text = stringResource(R.string.popular_folders),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        top = if (searchHistory.isNotEmpty()) 12.dp else 6.dp,
-                        bottom = 8.dp,
-                    ),
-                )
-            }
-            itemsIndexed(
-                items = popularFolders,
-                key = { _, folder -> "popular_${folder.path}" },
-            ) { index, folder ->
-                FolderItem(
-                    folder = folder,
-                    isRecentlyPlayedFolder = false,
-                    preferences = preferences.copy(folderLayoutMode = MediaLayoutMode.LIST),
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    onClick = { onFolderClick(folder) },
-                )
+            if (popularFolders.isNotEmpty()) {
+                item(key = "header_popular_folders", contentType = "section_header") {
+                    ListSectionTitle(
+                        text = stringResource(R.string.popular_folders),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = if (searchHistory.isNotEmpty()) 12.dp else 6.dp,
+                            bottom = 8.dp,
+                        ),
+                    )
+                }
+                items(
+                    items = popularFolders,
+                    key = { folder -> "popular_${folder.path}" },
+                    contentType = { "popular_folder" },
+                ) { folder ->
+                    FolderItem(
+                        folder = folder,
+                        layoutMode = MediaLayoutMode.LIST,
+                        shouldScrollName = "popular_${folder.path}" in idleVisibleKeys,
+                        isRecentlyPlayedFolder = false,
+                        preferences = preferences,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        onClick = { onFolderClick(folder) },
+                    )
+                }
             }
         }
+        AppVerticalScrollbar(
+            state = listState,
+            contentPadding = scrollbarPadding,
+        )
     }
 }
 
@@ -494,6 +513,7 @@ private fun SearchHistoryItem(
 @Composable
 private fun SearchResultsContent(
     searchResults: SearchResults,
+    rootFolder: Folder,
     preferences: ApplicationPreferences,
     isSearching: Boolean,
     contentPadding: PaddingValues = PaddingValues(),
@@ -527,7 +547,6 @@ private fun SearchResultsContent(
                 contentPadding = contentPadding,
             )
         } else {
-            val rootFolder = searchResults.asRootFolder()
             MediaView(
                 rootFolder = rootFolder,
                 preferences = preferences,

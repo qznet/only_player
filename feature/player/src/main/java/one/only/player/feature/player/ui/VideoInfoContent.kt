@@ -3,6 +3,7 @@ package one.only.player.feature.player.ui
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,8 +38,10 @@ import androidx.media3.session.MediaController
 import one.only.player.core.common.Utils
 import one.only.player.core.model.Video
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.feature.player.service.VideoFormatInfo
+import one.only.player.feature.player.service.effects.isDolbyVisionVideoFormat
 import one.only.player.feature.player.service.getVideoFormatInfo
 import one.only.player.feature.player.state.rememberTracksState
 import one.only.player.feature.player.ui.panel.rememberPlayerPanelTokens
@@ -66,9 +70,9 @@ fun VideoInfoContent(
     durationMs: Long,
     modifier: Modifier = Modifier,
 ) {
-    val videoTracks = rememberTracksState(player, C.TRACK_TYPE_VIDEO).tracks
-    val audioTracks = rememberTracksState(player, C.TRACK_TYPE_AUDIO).tracks
-    val subtitleTracks = rememberTracksState(player, C.TRACK_TYPE_TEXT).tracks
+    val videoTracks = rememberTracksState(player, C.TRACK_TYPE_VIDEO).allTracks
+    val audioTracks = rememberTracksState(player, C.TRACK_TYPE_AUDIO).allTracks
+    val subtitleTracks = rememberTracksState(player, C.TRACK_TYPE_TEXT).allTracks
     val videoFormat = videoTracks.selectedFormat()
     val audioFormat = audioTracks.selectedFormat()
     val subtitleFormat = subtitleTracks.selectedFormat()
@@ -88,19 +92,27 @@ fun VideoInfoContent(
         subtitleFormat = subtitleFormat,
         serviceFormatInfo = serviceFormatInfo,
     )
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("panel_video_info"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        items(
-            items = sections,
-            key = VideoInfoSection::id,
-        ) { section ->
-            VideoInfoSectionView(section)
+    val listState = rememberLazyListState()
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("panel_video_info"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            items(
+                items = sections,
+                key = VideoInfoSection::id,
+            ) { section ->
+                VideoInfoSectionView(section)
+            }
         }
+        AppVerticalScrollbar(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 24.dp),
+        )
     }
 }
 
@@ -315,6 +327,7 @@ private fun resolution(
 ): String? = if (width != null && height != null) "$width x $height" else null
 
 private fun Format.isHdr(): Boolean? {
+    if (isDolbyVisionVideoFormat()) return true
     val colorTransfer = colorInfo?.colorTransfer ?: return null
     return colorTransfer == C.COLOR_TRANSFER_ST2084 || colorTransfer == C.COLOR_TRANSFER_HLG
 }

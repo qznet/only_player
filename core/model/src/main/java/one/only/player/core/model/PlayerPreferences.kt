@@ -11,6 +11,7 @@ data class PlayerPreferences(
     val shouldRememberAudioTrack: Boolean = true,
     val shouldRememberSubtitleTrack: Boolean = true,
     val playerScreenOrientation: ScreenOrientation = ScreenOrientation.VIDEO_ORIENTATION,
+    val videoLandscapeOrientation: VideoLandscapeOrientation = VideoLandscapeOrientation.SENSOR,
     val shouldRememberPlayerScreenOrientation: Boolean = false,
     val lastPlayerScreenOrientation: LastPlayerScreenOrientation? = null,
     val playerVideoZoom: VideoContentScale = VideoContentScale.BEST_FIT,
@@ -27,6 +28,7 @@ data class PlayerPreferences(
     val shouldPauseAtEndOfQueue: Boolean = false,
     val shouldAutoEnterPip: Boolean = true,
     val pictureInPictureMode: PictureInPictureMode = PictureInPictureMode.NATIVE,
+    val customPictureInPictureStyle: CustomPictureInPictureStyle = CustomPictureInPictureStyle.DOCK_MORPH,
     val shouldAutoPlayInBackground: Boolean = false,
     val loopMode: LoopMode = LoopMode.OFF,
 
@@ -35,6 +37,7 @@ data class PlayerPreferences(
     val shouldUseSwipeControls: Boolean = true,
     val isVolumeSwipeGestureEnabled: Boolean = true,
     val isBrightnessSwipeGestureEnabled: Boolean = true,
+    val volumeBrightnessBarStyle: VolumeBrightnessBarStyle = VolumeBrightnessBarStyle.DEFAULT,
     val shouldUseSeekControls: Boolean = true,
     val isSeekPreviewFrameEnabled: Boolean = false,
     val shouldUseZoomControls: Boolean = true,
@@ -54,6 +57,10 @@ data class PlayerPreferences(
     val controllerAutoHidePreset: ControllerAutoHidePreset = ControllerAutoHidePreset.CUSTOM,
     val controllerAutoHideTimeout: Int = DEFAULT_CONTROLLER_AUTO_HIDE_TIMEOUT,
     val shouldDimVideoWhenControlsVisible: Boolean = true,
+    val controlsLayout: PlayerControlsLayout = PlayerControlsLayout.CLASSIC,
+    val centeredBottomTimeStyle: CenteredBottomTimeStyle = CenteredBottomTimeStyle.STACKED,
+    val centeredBufferingStyle: CenteredBufferingStyle = CenteredBufferingStyle.OUTER_RING,
+    val shouldHideSingleVideoSkipControls: Boolean = false,
     val controlsArrangement: PlayerControlsArrangement = PlayerControlsArrangement(),
     val shouldHidePlayerButtonsBackground: Boolean = false,
     val shouldHidePlayerControlLabels: Boolean = false,
@@ -79,6 +86,7 @@ data class PlayerPreferences(
     val audioEqualizerPresets: List<AudioEqualizerPreset> = emptyList(),
 
     // 字幕偏好
+    val subtitleDirectory: SubtitleDirectoryPreferences = SubtitleDirectoryPreferences(),
     val isSubtitleAutoLoadEnabled: Boolean = true,
     val shouldUseSystemCaptionStyle: Boolean = false,
     val preferredSubtitleLanguage: String = "",
@@ -158,6 +166,9 @@ data class PlayerPreferences(
 }
 
 fun PlayerPreferences.withSubtitleStyleFrom(preferences: PlayerPreferences): PlayerPreferences = copy(
+    shouldUseSystemCaptionStyle = preferences.shouldUseSystemCaptionStyle,
+    shouldApplyEmbeddedStyles = preferences.shouldApplyEmbeddedStyles,
+    subtitleFont = preferences.subtitleFont,
     shouldUseBoldSubtitleText = preferences.shouldUseBoldSubtitleText,
     subtitleTextSize = preferences.subtitleTextSize,
     shouldShowSubtitleBackground = preferences.shouldShowSubtitleBackground,
@@ -271,6 +282,7 @@ enum class PlayerControl {
     AUDIO,
     AUDIO_EQUALIZER,
     SUBTITLE,
+    SUBTITLE_STYLE,
     PREVIOUS,
     PLAY_PAUSE,
     NEXT,
@@ -286,11 +298,13 @@ enum class PlayerControl {
     SCREENSHOT,
     BACKGROUND_PLAY,
     LOOP,
+    AB_LOOP,
     SHUFFLE,
     SLEEP_TIMER,
     ROTATE,
     MIRROR_VIDEO,
     VIDEO_INFO,
+    CAST,
 }
 
 @Serializable
@@ -305,4 +319,19 @@ enum class ControllerAutoHidePreset {
 enum class PictureInPictureMode {
     NATIVE,
     CUSTOM,
+}
+
+@Serializable
+enum class CustomPictureInPictureStyle {
+    DOCK_MORPH,
+    MICRO_EXPAND_HUD,
+    DETACHED_ISLAND,
+    SPLIT_SHUTTER,
+}
+
+@Serializable
+enum class VolumeBrightnessBarStyle {
+    DEFAULT,
+    MD3_EXPRESSIVE,
+    MECHANICAL_DIAL,
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -29,8 +30,10 @@ import com.mikepenz.aboutlibraries.Libs
 import com.mikepenz.aboutlibraries.entity.Library
 import one.only.player.core.common.Logger
 import one.only.player.core.ui.R
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.plus
@@ -39,7 +42,6 @@ import one.only.player.feature.settings.R as SettingsR
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -54,6 +56,7 @@ fun LibrariesScreen(
     val libs = remember(context) { loadLibraries(context) }
 
     val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
 
     AppScaffold(
         topBar = {
@@ -94,32 +97,40 @@ fun LibrariesScreen(
             return@AppScaffold
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = innerPadding.withBottomFallback() +
-                PaddingValues(top = PageContentTopPadding) +
-                PaddingValues(horizontal = 16.dp),
-        ) {
-            item(key = "libraries_card") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    insideMargin = PaddingValues(0.dp),
-                ) {
-                    libs.libraries.forEachIndexed { index, library ->
-                        LibraryItem(
-                            library = library,
-                            modifier = Modifier.testTag("item_library_$index"),
-                            onClick = {
-                                library.website?.takeIf { it.isNotBlank() }?.let {
-                                    uriHandler.openUriOrShowToast(uri = it, context = context)
-                                }
-                            },
-                        )
+        val contentPadding = innerPadding.withBottomFallback()
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = contentPadding +
+                    PaddingValues(top = PageContentTopPadding) +
+                    PaddingValues(horizontal = 16.dp),
+            ) {
+                item(key = "libraries_card") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        insideMargin = PaddingValues(0.dp),
+                    ) {
+                        libs.libraries.forEachIndexed { index, library ->
+                            LibraryItem(
+                                library = library,
+                                modifier = Modifier.testTag("item_library_$index"),
+                                onClick = {
+                                    library.website?.takeIf { it.isNotBlank() }?.let {
+                                        uriHandler.openUriOrShowToast(uri = it, context = context)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
+            AppVerticalScrollbar(
+                state = listState,
+                contentPadding = contentPadding,
+            )
         }
     }
 }

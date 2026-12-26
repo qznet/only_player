@@ -7,7 +7,11 @@ plugins {
 
 android {
     namespace = "one.only.player.core.ui"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+        }
+    }
 
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -43,14 +47,18 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtimeCompose)
 
     // miuix UI 与主题，api 暴露给依赖方
     api(libs.miuix.ui)
-    api(libs.miuix.icons)
+    api(libs.miuix.icons.symbol)
     api(libs.miuix.preference)
     api(libs.miuix.blur)
+    api(libs.miuix.glass)
+    api(libs.miuix.material)
+    implementation(libs.miuix.nav)
 
     implementation(libs.androidx.hilt.navigation.compose)
     debugImplementation(libs.androidx.compose.ui.tooling)

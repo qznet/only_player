@@ -3,12 +3,16 @@ package one.only.player.feature.player
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Stable
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -21,7 +25,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import one.only.player.core.common.Logger
+import one.only.player.core.common.di.ApplicationScope
 import one.only.player.core.common.extensions.round
 import one.only.player.core.data.repository.ExternalSubtitleFontSource
 import one.only.player.core.data.repository.MediaRepository
@@ -44,9 +51,12 @@ import one.only.player.core.model.OnlineSubtitleMatchHint
 import one.only.player.core.model.OnlineSubtitleProvider
 import one.only.player.core.model.OnlineSubtitleResult
 import one.only.player.core.model.PlaybackMark
+import one.only.player.core.model.PlayerControl
+import one.only.player.core.model.PlayerControlSlot
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Video
 import one.only.player.core.model.VideoContentScale
+import one.only.player.core.model.VideoFilterBuiltInPreset
 import one.only.player.core.model.VideoFilterPreset
 import one.only.player.core.model.toAudioEqualizerPreset
 import one.only.player.core.model.toVideoFilterPreset
@@ -55,21 +65,27 @@ import one.only.player.core.model.withAudioEqualizerBuiltInPresetApplied
 import one.only.player.core.model.withAudioEqualizerPresetApplied
 import one.only.player.core.model.withAudioEqualizerPresetDeleted
 import one.only.player.core.model.withAudioEqualizerPresetSaved
+import one.only.player.core.model.withControlsReordered
 import one.only.player.core.model.withSubtitleStyleFrom
+import one.only.player.core.model.withVideoFilterBuiltInPresetApplied
 import one.only.player.core.model.withVideoFilterPresetApplied
 import one.only.player.core.model.withVideoFilterPresetDeleted
 import one.only.player.core.model.withVideoFilterPresetSaved
 import one.only.player.core.model.withVideoFiltersFrom
 import one.only.player.core.ui.base.DataState
+import one.only.player.feature.player.cast.CastSessionManager
 import one.only.player.feature.player.extensions.remoteFilePath
 import one.only.player.feature.player.extensions.remoteProtocol
 import one.only.player.feature.player.extensions.remoteServerId
 import one.only.player.feature.player.extensions.toReleaseName
 import one.only.player.feature.player.extensions.toSearchQuery
+import one.only.player.feature.player.state.AbLoopState
 import one.only.player.feature.player.state.OnlineSubtitleEvent
 import one.only.player.feature.player.state.OnlineSubtitleSearchUiState
 import one.only.player.feature.player.state.VideoZoomEvent
 import one.only.player.feature.player.subtitle.OnlineSubtitleRepository
+import one.only.player.feature.player.subtitle.SubtitleExportRepository
+import one.only.player.feature.player.ui.panel.FloatingPlayerPanelState
 
 private fun Float.normalizeVideoFilter(
     minimumValue: Float,
@@ -96,13 +112,28 @@ class PlayerViewModel @Inject constructor(
     private val searchOnlineSubtitlesUseCase: SearchOnlineSubtitlesUseCase,
     private val downloadOnlineSubtitleUseCase: DownloadOnlineSubtitleUseCase,
     private val getSortedPlaylistUseCase: GetSortedPlaylistUseCase,
+    private val subtitleExportRepository: SubtitleExportRepository,
+    val castSessionManager: CastSessionManager,
+    val abLoopState: AbLoopState,
+    @ApplicationScope private val applicationScope: CoroutineScope,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private companion object {
         const val TAG = "PlayerViewModel"
+        const val PENDING_SUBTITLE_EXPORT = "pending_subtitle_export"
+
+        // 跨播放器实例共享序号与互斥锁，防止旧页面退出时的写入覆盖新页面设置。
+        val brightnessWriteSequence = AtomicLong(0L)
+        val brightnessWriteMutex = Mutex()
+        val volumeWriteSequence = AtomicLong(0L)
+        val volumeWriteMutex = Mutex()
     }
 
     var shouldPlayWhenReady: Boolean = true
+
+    // 仅在当前播放器会话内保存在内存中，关闭播放器即自动重置。
+    val floatingPanelState = FloatingPlayerPanelState()
 
     private val internalUiState = MutableStateFlow(
         PlayerUiState(
@@ -122,6 +153,14 @@ class PlayerViewModel @Inject constructor(
     // 下载与挂载分居数据层与播放服务，只推送一次性事件，避免重复挂载
     private val internalOnlineSubtitleEvents = Channel<OnlineSubtitleEvent>(Channel.BUFFERED)
     val onlineSubtitleEvents = internalOnlineSubtitleEvents.receiveAsFlow()
+    private val internalSubtitleExportResults = Channel<Boolean>(Channel.BUFFERED)
+    val subtitleExportResults = internalSubtitleExportResults.receiveAsFlow()
+    private var isPreparingSubtitleExport = false
+    private var subtitleExportJob: Job? = null
+    val pendingSubtitleExportUri = savedStateHandle.getStateFlow<String?>(PENDING_SUBTITLE_EXPORT, null)
+    val isChoosingSubtitleDestination: Boolean
+        get() = pendingSubtitleExportUri.value != null
+
     private var subtitleSearchJob: Job? = null
     private var subtitleDownloadJob: Job? = null
     private var subtitleTrackSyncJob: Job? = null
@@ -189,8 +228,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun updatePlayerBrightness(value: Float) {
-        viewModelScope.launch {
-            preferencesRepository.updatePlayerPreferences { it.copy(playerBrightness = value) }
+        val sequence = brightnessWriteSequence.incrementAndGet()
+        applicationScope.launch {
+            brightnessWriteMutex.withLock {
+                if (brightnessWriteSequence.get() != sequence) return@withLock
+                preferencesRepository.updatePlayerPreferences { it.copy(playerBrightness = value) }
+            }
         }
     }
 
@@ -216,20 +259,24 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun updatePlayerVolume(percentage: Int) {
-        viewModelScope.launch {
-            val clampedPercentage = percentage.coerceIn(
-                minimumValue = 0,
-                maximumValue = PlayerPreferences.MAX_PLAYER_VOLUME_PERCENTAGE,
-            )
-            Logger.debug(TAG, "Remember player volume: percentage=$clampedPercentage")
-            preferencesRepository.updatePlayerPreferences {
-                it.copy(playerVolumePercentage = clampedPercentage)
+        val sequence = volumeWriteSequence.incrementAndGet()
+        applicationScope.launch {
+            volumeWriteMutex.withLock {
+                if (volumeWriteSequence.get() != sequence) return@withLock
+                val clampedPercentage = percentage.coerceIn(
+                    minimumValue = 0,
+                    maximumValue = PlayerPreferences.MAX_PLAYER_VOLUME_PERCENTAGE,
+                )
+                Logger.debug(TAG, "Remember player volume: percentage=$clampedPercentage")
+                preferencesRepository.updatePlayerPreferences {
+                    it.copy(playerVolumePercentage = clampedPercentage)
+                }
             }
         }
     }
 
     fun updateLastPlayerScreenOrientation(value: LastPlayerScreenOrientation) {
-        viewModelScope.launch {
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             preferencesRepository.updatePlayerPreferences { preferences ->
                 if (!preferences.shouldRememberPlayerScreenOrientation) return@updatePlayerPreferences preferences
                 preferences.copy(lastPlayerScreenOrientation = value)
@@ -251,12 +298,35 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    // 菜单大面板编辑模式的拖动重排落盘，与设置页共用同一套槽位排序语义。
+    fun reorderMenuControls(orderedControls: List<PlayerControl>) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences { preferences ->
+                preferences.copy(
+                    controlsArrangement = preferences.controlsArrangement.withControlsReordered(
+                        slot = PlayerControlSlot.MENU,
+                        orderedControls = orderedControls,
+                    ),
+                )
+            }
+        }
+    }
+
     fun updateVideoFilters(preferences: PlayerPreferences) {
         val normalizedPreferences = preferences.normalizedVideoFilters()
         Logger.debug(TAG, "Update video filter from player: confirmed=$normalizedPreferences")
         viewModelScope.launch {
             preferencesRepository.updatePlayerPreferences {
                 it.withVideoFiltersFrom(normalizedPreferences)
+            }
+        }
+    }
+
+    fun applyVideoFilterBuiltInPreset(preset: VideoFilterBuiltInPreset) {
+        Logger.debug(TAG, "Apply built-in video filter preset from player: preset=$preset")
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.withVideoFilterBuiltInPresetApplied(preset)
             }
         }
     }
@@ -562,6 +632,35 @@ class PlayerViewModel @Inject constructor(
         if (internalOnlineSubtitleSearch.value.downloadingKey == null) return
         subtitleDownloadJob?.cancel()
         internalOnlineSubtitleSearch.update { it.copy(downloadingKey = null) }
+    }
+
+    suspend fun prepareSubtitleExport(subtitleId: String): String? {
+        if (isPreparingSubtitleExport || isChoosingSubtitleDestination || subtitleExportJob?.isActive == true) return null
+        isPreparingSubtitleExport = true
+        return try {
+            val source = subtitleExportRepository.prepareExport(Uri.parse(subtitleId))
+            savedStateHandle[PENDING_SUBTITLE_EXPORT] = source.uri.toString()
+            source.filename
+        } finally {
+            isPreparingSubtitleExport = false
+        }
+    }
+
+    fun finishSubtitleExport(destination: Uri?) {
+        val source = pendingSubtitleExportUri.value ?: return
+        savedStateHandle[PENDING_SUBTITLE_EXPORT] = null
+        if (destination == null) return
+        subtitleExportJob = viewModelScope.launch {
+            val isSaved = try {
+                subtitleExportRepository.exportSubtitle(Uri.parse(source), destination)
+                true
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                false
+            }
+            internalSubtitleExportResults.send(isSaved)
+        }
     }
 
     private suspend fun MediaItem.toPlaybackMarkMediaUri(): String = buildRemotePlaybackStateKey(

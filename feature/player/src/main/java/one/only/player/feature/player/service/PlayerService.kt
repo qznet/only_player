@@ -1,10 +1,8 @@
 package one.only.player.feature.player.service
 
 import android.app.PendingIntent
-import android.content.ContentResolver
 import android.content.Intent
 import android.content.res.Configuration
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,7 +12,6 @@ import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
@@ -35,19 +32,19 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
-import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
-import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
-import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.ForwardingExtractor
 import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.session.CommandButton
@@ -60,14 +57,13 @@ import androidx.media3.session.SessionResult
 import coil3.ImageLoader
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
 import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleSpeed
-import io.github.peerless2012.ass.media.AssHandler
-import io.github.peerless2012.ass.media.kt.withAssSupport
-import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
-import io.github.peerless2012.ass.media.type.AssRenderType
-import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -75,31 +71,26 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import one.only.player.core.common.Dispatcher
 import one.only.player.core.common.DispatcherType
 import one.only.player.core.common.Logger
 import one.only.player.core.common.audio.DolbyAudioCapabilities
 import one.only.player.core.common.di.ApplicationScope
-import one.only.player.core.common.extensions.deleteFiles
-import one.only.player.core.common.extensions.getFilenameFromUri
-import one.only.player.core.common.extensions.getPath
 import one.only.player.core.common.extensions.subtitleCacheDir
+import one.only.player.core.common.extensions.subtitleCacheLock
 import one.only.player.core.data.remote.FtpClient
 import one.only.player.core.data.remote.SmbClient
 import one.only.player.core.data.remote.WebDavClient
-import one.only.player.core.data.repository.ExternalSubtitleFontSource
 import one.only.player.core.data.repository.MediaRepository
 import one.only.player.core.data.repository.PreferencesRepository
+import one.only.player.core.data.repository.SubtitleDirectoryRepository
 import one.only.player.core.data.repository.SubtitleFontRepository
 import one.only.player.core.media.container.MpegTsProgramMapPidFix
 import one.only.player.core.media.container.detectMpegTsProgramMapPidFix
@@ -117,8 +108,9 @@ import one.only.player.feature.player.PlayerActivity
 import one.only.player.feature.player.datasource.FtpDataSource
 import one.only.player.feature.player.datasource.SmbDataSource
 import one.only.player.feature.player.datasource.SmbPlaybackSessions
-import one.only.player.feature.player.engine.media3.SeekMapInjectingExtractor
+import one.only.player.feature.player.extensions.SUBTITLE_DISABLED_KEY
 import one.only.player.feature.player.extensions.addAdditionalSubtitleConfiguration
+import one.only.player.feature.player.extensions.addedAudioTracks
 import one.only.player.feature.player.extensions.addedSubtitleIds
 import one.only.player.feature.player.extensions.audioTrackIndex
 import one.only.player.feature.player.extensions.copy
@@ -128,50 +120,53 @@ import one.only.player.feature.player.extensions.getManuallySelectedTrackIndex
 import one.only.player.feature.player.extensions.isApproximateSeekEnabled
 import one.only.player.feature.player.extensions.isAtEndOfCurrentMediaItem
 import one.only.player.feature.player.extensions.isCurrentMediaItemLast
+import one.only.player.feature.player.extensions.isDecoderError
+import one.only.player.feature.player.extensions.isExplicitPlaybackQueue
 import one.only.player.feature.player.extensions.isVideoEffectsAvailable
-import one.only.player.feature.player.extensions.localParentPath
+import one.only.player.feature.player.extensions.manuallySelectedSubtitleKey
 import one.only.player.feature.player.extensions.positionMs
-import one.only.player.feature.player.extensions.remoteDirectoryPath
-import one.only.player.feature.player.extensions.remoteFilePath
-import one.only.player.feature.player.extensions.remoteProtocol
-import one.only.player.feature.player.extensions.remoteServerId
 import one.only.player.feature.player.extensions.removeAdditionalSubtitleConfiguration
 import one.only.player.feature.player.extensions.requestHeaders
-import one.only.player.feature.player.extensions.setExtras
 import one.only.player.feature.player.extensions.setIsScrubbingModeEnabled
 import one.only.player.feature.player.extensions.subtitleDelayMilliseconds
+import one.only.player.feature.player.extensions.subtitleKey
 import one.only.player.feature.player.extensions.subtitleSpeed
-import one.only.player.feature.player.extensions.subtitleTrackIndex
+import one.only.player.feature.player.extensions.subtitleTrackKey
 import one.only.player.feature.player.extensions.switchTrack
-import one.only.player.feature.player.extensions.videoZoom
 import one.only.player.feature.player.extensions.withoutTrackPeriodPrefix
 import one.only.player.feature.player.model.extractVideoChapters
 import one.only.player.feature.player.model.toBundle
 import one.only.player.feature.player.service.artwork.PlaybackArtworkLoader
 import one.only.player.feature.player.service.audio.AudioEffectsCoordinator
+import one.only.player.feature.player.service.audio.PendingExternalAudioSelection
+import one.only.player.feature.player.service.audio.handleAddAudioTrackCommand
+import one.only.player.feature.player.service.audio.handleRemoveAudioTrackCommand
+import one.only.player.feature.player.service.audio.mergeExternalAudioSources
+import one.only.player.feature.player.service.audio.selectPendingExternalAudioIfAvailable
 import one.only.player.feature.player.service.audio.toAudioEqualizerSettings
 import one.only.player.feature.player.service.audio.toPlaybackAudioAttributes
+import one.only.player.feature.player.service.decoder.DirectVideoRenderer
 import one.only.player.feature.player.service.decoder.DolbyPreferringMediaCodecSelector
 import one.only.player.feature.player.service.decoder.NormalizingRenderersFactory
 import one.only.player.feature.player.service.decoder.extensionRendererMode
 import one.only.player.feature.player.service.decoder.logName
 import one.only.player.feature.player.service.decoder.shouldEnableDecoderFallback
 import one.only.player.feature.player.service.decoder.shouldRetryWithSoftwareDecoder
-import one.only.player.feature.player.service.decoder.shouldUseAudioExtensionFallback
 import one.only.player.feature.player.service.effects.VideoEffectsCoordinator
 import one.only.player.feature.player.service.effects.isHdrVideoFormat
 import one.only.player.feature.player.service.effects.shouldApplyVideoEffects
 import one.only.player.feature.player.service.effects.toVideoFilterPreferences
 import one.only.player.feature.player.service.pip.CustomPictureInPictureOverlay
 import one.only.player.feature.player.service.playback.FolderPlaybackAnchorUpdater
+import one.only.player.feature.player.service.playback.PlaybackMetadataLoader
 import one.only.player.feature.player.service.playback.PlaybackStartupAnalyticsListener
 import one.only.player.feature.player.service.playback.PlaybackStateCoordinator
 import one.only.player.feature.player.service.seek.PreciseSeekCoordinator
 import one.only.player.feature.player.service.subtitle.ExternalSubtitleLoader
 import one.only.player.feature.player.service.subtitle.SubtitleCalibrationCoordinator
 import one.only.player.feature.player.service.subtitle.SubtitleTrackSelector
-import one.only.player.feature.player.subtitle.AssHandlerRegistry
-import one.only.player.feature.player.subtitle.NormalizingAssMatroskaExtractor
+import one.only.player.feature.player.state.AbLoopState
+import one.only.player.feature.player.subtitle.NormalizingSubtitleExtractorsFactory
 import one.only.player.feature.player.subtitle.OnlineSubtitleRepository
 
 @OptIn(UnstableApi::class)
@@ -191,17 +186,26 @@ class PlayerService : MediaSessionService() {
 
         // 拖动预览只求快：落到最近关键帧，避免逐帧解码追不上手指
         private val PREVIEW_SEEK_PARAMETERS = SeekParameters.CLOSEST_SYNC
-        private val REMOTE_SOURCE_URI_SCHEMES = setOf("smb", "ftp")
+
+        // 追踪活跃服务实例数与代次，避免旧服务退出时误删新会话刚转码的共享字幕。
+        private val activeServiceInstanceCount = AtomicInteger(0)
+        private val sessionGeneration = AtomicLong(0L)
     }
 
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
 
     @Inject
+    lateinit var abLoopState: AbLoopState
+
+    @Inject
     lateinit var mediaRepository: MediaRepository
 
     @Inject
     lateinit var subtitleFontRepository: SubtitleFontRepository
+
+    @Inject
+    lateinit var subtitleDirectoryRepository: SubtitleDirectoryRepository
 
     @Inject
     lateinit var onlineSubtitleRepository: OnlineSubtitleRepository
@@ -244,6 +248,16 @@ class PlayerService : MediaSessionService() {
         PlaybackStateCoordinator(mediaRepository)
     }
 
+    private val metadataLoader by lazy {
+        PlaybackMetadataLoader(
+            context = applicationContext,
+            mediaRepository = mediaRepository,
+            playbackStateCoordinator = playbackStateCoordinator,
+            externalSubtitleLoader = externalSubtitleLoader,
+            ioDispatcher = ioDispatcher,
+        )
+    }
+
     private val folderPlaybackAnchorUpdater by lazy {
         FolderPlaybackAnchorUpdater(
             scope = serviceScope,
@@ -256,6 +270,10 @@ class PlayerService : MediaSessionService() {
     private val customCommands = CustomCommands.asSessionCommands()
 
     private var isMediaItemReady = false
+    private var lastReadyRecordedMediaId: String? = null
+
+    // 防止未就绪（连接失败/鉴权失败/404）退出时用 0 进度与当前时间覆盖已有历史
+    private fun hasPlaybackReachedReady(mediaId: String?): Boolean = mediaId != null && lastReadyRecordedMediaId == mediaId
 
     private val audioEffectsCoordinator = AudioEffectsCoordinator()
 
@@ -305,23 +323,27 @@ class PlayerService : MediaSessionService() {
             smbClient = smbClient,
             ftpClient = ftpClient,
             onlineSubtitleRepository = onlineSubtitleRepository,
+            subtitleDirectoryRepository = subtitleDirectoryRepository,
+            ioDispatcher = ioDispatcher,
         )
     }
     private val mediaParserRetried = mutableSetOf<String>()
     private val softwareDecoderRetried = mutableSetOf<String>()
+    private var softwareFallbackMediaId: String? = null
+    private var videoFrameProcessingRetryMediaId: String? = null
+    private var videoOutputGeneration = 0L
+    private var isRestoringTrackSelection = false
+    private var externalSubtitleLoadJob: Job? = null
     private var isPendingExternalSubAutoSelect = false
     private var pendingRememberedSubtitleSelection: PendingSubtitleSelection? = null
     private var pendingExternalSubtitleSelection: ExternalSubtitleSelection? = null
-    private var assHandler: AssHandler? = null
+    private var pendingExternalAudioSelection: PendingExternalAudioSelection? = null
     private var activeDecoderPriority: DecoderPriority = DecoderPriority.AUTOMATIC
     private var hasPausedAtEndOfQueue = false
     private var customPictureInPictureOverlay: CustomPictureInPictureOverlay? = null
-    private lateinit var fastStartMediaSourceFactory: DefaultMediaSourceFactory
-    private lateinit var preciseSeekMediaSourceFactory: DefaultMediaSourceFactory
     private var sessionLoadErrorHandlingPolicy: LoadErrorHandlingPolicy? = null
     private var sessionDrmSessionManagerProvider: DrmSessionManagerProvider? = null
     private lateinit var sessionMediaSourceFactory: MediaSource.Factory
-    private lateinit var assSubtitleParserFactory: AssSubtitleParserFactory
     private val preciseSeekCoordinator by lazy {
         PreciseSeekCoordinator(
             context = applicationContext,
@@ -363,11 +385,11 @@ class PlayerService : MediaSessionService() {
         else -> playerPreferences.defaultPlaybackSpeed
     }
 
-    private fun Player.isEndOfQueuePauseEnabled(preferences: PlayerPreferences = playerPreferences): Boolean = preferences.shouldPauseAtEndOfQueue &&
+    private fun Player.shouldPauseAtEndOfCurrentMediaItem(preferences: PlayerPreferences = playerPreferences): Boolean = preferences.shouldPauseAtEndOfQueue &&
         repeatMode == Player.REPEAT_MODE_OFF &&
-        isCurrentMediaItemLast()
+        (isCurrentMediaItemLast() || (!preferences.shouldAutoPlay && currentMediaItem?.mediaMetadata?.isExplicitPlaybackQueue != true))
 
-    private fun Player.shouldPauseAtEndOfQueue(preferences: PlayerPreferences = playerPreferences): Boolean = isEndOfQueuePauseEnabled(preferences) && !hasPausedAtEndOfQueue
+    private fun Player.shouldPauseAtEndOfCurrentMediaItemOnce(preferences: PlayerPreferences = playerPreferences): Boolean = shouldPauseAtEndOfCurrentMediaItem(preferences) && !hasPausedAtEndOfQueue
 
     private fun completePausedEndOfQueue(player: Player) {
         hasPausedAtEndOfQueue = false
@@ -377,7 +399,10 @@ class PlayerService : MediaSessionService() {
     }
 
     private fun Player.updatePauseAtEndOfMediaItems(preferences: PlayerPreferences = playerPreferences) {
-        (this as? ExoPlayer)?.pauseAtEndOfMediaItems = !preferences.shouldAutoPlay || shouldPauseAtEndOfQueue(preferences)
+        val isExplicitPlaybackQueue = currentMediaItem?.mediaMetadata?.isExplicitPlaybackQueue == true
+        (this as? ExoPlayer)?.pauseAtEndOfMediaItems = abLoopState.isActive ||
+            (!preferences.shouldAutoPlay && !isExplicitPlaybackQueue) ||
+            shouldPauseAtEndOfCurrentMediaItemOnce(preferences)
     }
 
     private val playbackStateListener = object : Player.Listener {
@@ -404,20 +429,28 @@ class PlayerService : MediaSessionService() {
             }
             preciseSeekCoordinator.resetForMediaItem(mediaItem?.mediaId)
             isMediaItemReady = false
+            lastReadyRecordedMediaId = null
+            externalSubtitleLoadJob?.cancel()
             isPendingExternalSubAutoSelect = false
             appliedSubtitleCalibrationKey = null
             subtitleCalibrationLoadJob?.cancel()
             activeSubtitleCalibration = SubtitleCalibration.Default
             pendingRememberedSubtitleSelection = null
             if (pendingExternalSubtitleSelection?.mediaId != mediaItem?.mediaId) pendingExternalSubtitleSelection = null
+            if (pendingExternalAudioSelection?.mediaId != mediaItem?.mediaId) pendingExternalAudioSelection = null
             if (mediaItem != null) {
-                serviceScope.launch {
-                    val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(mediaItem)
-                    mediaRepository.updateMediumLastPlayedTime(
-                        uri = playbackStateUri,
-                        lastPlayedTime = System.currentTimeMillis(),
-                    )
+                if (softwareFallbackMediaId != null && mediaItem.mediaId != softwareFallbackMediaId) {
+                    softwareFallbackMediaId = null
+                    val preferredPriority = playerPreferences.decoderPriority
+                    if (activeDecoderPriority != preferredPriority) {
+                        serviceScope.launch {
+                            if (softwareFallbackMediaId == null) {
+                                switchPlayerDecoderPriority(playerPreferences.decoderPriority)
+                            }
+                        }
+                    }
                 }
+                artworkLoader.loadForItem(mediaItem)
             }
             mediaItem?.mediaMetadata?.let { metadata ->
                 mediaSession?.player?.run {
@@ -488,6 +521,7 @@ class PlayerService : MediaSessionService() {
                 }
 
                 DISCONTINUITY_REASON_REMOVE -> {
+                    if (!hasPlaybackReachedReady(oldMediaItem.mediaId)) return
                     serviceScope.launch {
                         val durationMs = oldMediaItem.mediaMetadata.durationMs
                         val isAtEnd = durationMs != null && oldPosition.positionMs >= durationMs - 1000
@@ -520,6 +554,21 @@ class PlayerService : MediaSessionService() {
                 }
                 return
             }
+
+            isRestoringTrackSelection = true
+            try {
+                mediaSession?.player?.let { player ->
+                    selectPendingExternalAudioIfAvailable(player, tracks, pendingExternalAudioSelection) {
+                        pendingExternalAudioSelection = null
+                    }
+                }
+                restoreSubtitleSelection(tracks)
+            } finally {
+                isRestoringTrackSelection = false
+            }
+        }
+
+        private fun restoreSubtitleSelection(tracks: Tracks) {
             if (tracks.groups.isEmpty()) return
             if (selectExternalSubtitleIfAvailable(tracks)) return
 
@@ -541,16 +590,13 @@ class PlayerService : MediaSessionService() {
                     return
                 }
                 val textTracks = subtitleTrackSelector.supportedTextTracks(tracks)
-                if (textTracks.isEmpty()) return
-                if (pendingSelection.subtitleTrackIndex !in textTracks.indices && !pendingSelection.canFallbackToBest) return
-
-                pendingRememberedSubtitleSelection = null
-                subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
+                val didRestore = subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
                     player = player,
                     textTracks = textTracks,
-                    rememberedSubtitleTrackIndex = pendingSelection.subtitleTrackIndex,
+                    rememberedSubtitleKey = pendingSelection.subtitleKey,
                     shouldFallbackToBest = pendingSelection.canFallbackToBest,
                 )
+                if (didRestore) pendingRememberedSubtitleSelection = null
                 return
             }
 
@@ -558,8 +604,9 @@ class PlayerService : MediaSessionService() {
             isMediaItemReady = true
 
             val player = mediaSession?.player ?: return
-            val metadata = player.mediaMetadata
-            if (playerPreferences.shouldRememberAudioTrack) {
+            val metadata = player.currentMediaItem?.mediaMetadata ?: return
+            val hasPendingExternalAudio = pendingExternalAudioSelection?.mediaId == player.currentMediaItem?.mediaId
+            if (playerPreferences.shouldRememberAudioTrack && !hasPendingExternalAudio) {
                 metadata.audioTrackIndex?.let { player.switchTrack(C.TRACK_TYPE_AUDIO, it) }
             }
 
@@ -571,20 +618,18 @@ class PlayerService : MediaSessionService() {
             val textTracks = subtitleTrackSelector.supportedTextTracks(tracks)
             // 与内置字幕并存：同目录外部字幕（如 ass）仍需扫描合并
             val currentMediaItem = player.currentMediaItem ?: return
-            val rememberedSubtitleTrackIndex = metadata.subtitleTrackIndex.takeIf { playerPreferences.shouldRememberSubtitleTrack }
-            val shouldWaitForExternalSubtitles = rememberedSubtitleTrackIndex != null && rememberedSubtitleTrackIndex >= textTracks.size
-            if (textTracks.isNotEmpty() && !shouldWaitForExternalSubtitles) {
-                subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
-                    player = player,
-                    textTracks = textTracks,
-                    rememberedSubtitleTrackIndex = rememberedSubtitleTrackIndex,
-                    shouldFallbackToBest = true,
-                )
-            }
+            val rememberedSubtitleKey = metadata.subtitleTrackKey.takeIf { playerPreferences.shouldRememberSubtitleTrack }
+            val didRestore = subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
+                player = player,
+                textTracks = textTracks,
+                rememberedSubtitleKey = rememberedSubtitleKey,
+                shouldFallbackToBest = rememberedSubtitleKey == null,
+            )
+            val shouldWaitForExternalSubtitles = rememberedSubtitleKey != null && !didRestore
             if (shouldWaitForExternalSubtitles) {
                 pendingRememberedSubtitleSelection = PendingSubtitleSelection(
                     mediaId = currentMediaItem.mediaId,
-                    subtitleTrackIndex = rememberedSubtitleTrackIndex,
+                    subtitleKey = rememberedSubtitleKey,
                     canFallbackToBest = false,
                 )
             }
@@ -600,15 +645,18 @@ class PlayerService : MediaSessionService() {
                     val pendingSelection = pendingRememberedSubtitleSelection ?: return@loadExternalSubtitlesForCurrentItem
                     val currentTextTracks = subtitleTrackSelector.supportedTextTracks(currentPlayer.currentTracks)
                     if (currentTextTracks.isEmpty()) return@loadExternalSubtitlesForCurrentItem
-                    if (pendingSelection.subtitleTrackIndex in currentTextTracks.indices) return@loadExternalSubtitlesForCurrentItem
-
                     pendingRememberedSubtitleSelection = null
-                    subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
-                        player = currentPlayer,
-                        textTracks = currentTextTracks,
-                        rememberedSubtitleTrackIndex = pendingSelection.subtitleTrackIndex,
-                        shouldFallbackToBest = true,
-                    )
+                    isRestoringTrackSelection = true
+                    try {
+                        subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
+                            player = currentPlayer,
+                            textTracks = currentTextTracks,
+                            rememberedSubtitleKey = pendingSelection.subtitleKey,
+                            shouldFallbackToBest = true,
+                        )
+                    } finally {
+                        isRestoringTrackSelection = false
+                    }
                 },
             )
         }
@@ -624,11 +672,12 @@ class PlayerService : MediaSessionService() {
 
         override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) {
             super.onTrackSelectionParametersChanged(parameters)
+            if (isRestoringTrackSelection || !isMediaItemReady) return
             val player = mediaSession?.player ?: return
             val currentMediaItem = player.currentMediaItem ?: return
 
             val audioTrackIndex = player.getManuallySelectedTrackIndex(C.TRACK_TYPE_AUDIO)
-            val subtitleTrackIndex = player.getManuallySelectedTrackIndex(C.TRACK_TYPE_TEXT)
+            val subtitleTrackKey = player.manuallySelectedSubtitleKey()
 
             serviceScope.launch {
                 val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(currentMediaItem)
@@ -638,10 +687,10 @@ class PlayerService : MediaSessionService() {
                         audioTrackIndex = audioTrackIndex,
                     )
                 }
-                if (playerPreferences.shouldRememberSubtitleTrack && subtitleTrackIndex != null) {
+                if (playerPreferences.shouldRememberSubtitleTrack && subtitleTrackKey != null) {
                     mediaRepository.updateMediumSubtitleTrack(
                         uri = playbackStateUri,
-                        subtitleTrackIndex = subtitleTrackIndex,
+                        subtitleTrackKey = subtitleTrackKey,
                     )
                 }
             }
@@ -650,7 +699,7 @@ class PlayerService : MediaSessionService() {
                 player.currentMediaItemIndex,
                 currentMediaItem.copy(
                     audioTrackIndex = audioTrackIndex.takeIf { playerPreferences.shouldRememberAudioTrack },
-                    subtitleTrackIndex = subtitleTrackIndex.takeIf { playerPreferences.shouldRememberSubtitleTrack },
+                    subtitleTrackKey = subtitleTrackKey.takeIf { playerPreferences.shouldRememberSubtitleTrack },
                 ),
             )
         }
@@ -665,9 +714,10 @@ class PlayerService : MediaSessionService() {
             }
 
             if (playbackState == Player.STATE_ENDED) {
+                if (abLoopState.isActive) return
                 val player = mediaSession?.player ?: return
                 audioModeController.requestSpeed(player, playerPreferences.defaultPlaybackSpeed)
-                if (player.isEndOfQueuePauseEnabled()) {
+                if (player.shouldPauseAtEndOfCurrentMediaItem()) {
                     hasPausedAtEndOfQueue = true
                     player.pause()
                     player.updatePauseAtEndOfMediaItems()
@@ -678,19 +728,24 @@ class PlayerService : MediaSessionService() {
             if (playbackState == Player.STATE_READY) {
                 val player = mediaSession?.player ?: return
                 val currentMediaItem = player.currentMediaItem ?: return
-                serviceScope.launch {
-                    val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(currentMediaItem)
-                    mediaRepository.updateMediumLastPlayedTime(
-                        uri = playbackStateUri,
-                        lastPlayedTime = System.currentTimeMillis(),
-                    )
+                // 同一视频在 seek/缓冲恢复后重复进入 STATE_READY 时不重复写库，避免反复失效媒体库 Flow。
+                if (lastReadyRecordedMediaId != currentMediaItem.mediaId) {
+                    lastReadyRecordedMediaId = currentMediaItem.mediaId
+                    folderPlaybackAnchorUpdater.update(currentMediaItem)
+                    // 加载成功后才记录上次播放时间，连接失败不改变历史排序。
+                    serviceScope.launch {
+                        mediaRepository.updateMediumLastPlayedTime(
+                            uri = playbackStateCoordinator.resolvePlaybackStateUri(currentMediaItem),
+                            lastPlayedTime = System.currentTimeMillis(),
+                        )
+                    }
                 }
-                folderPlaybackAnchorUpdater.update(currentMediaItem)
             }
         }
 
         override fun onPlayWhenReadyChanged(shouldPlayWhenReady: Boolean, reason: Int) {
             super.onPlayWhenReadyChanged(shouldPlayWhenReady, reason)
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && abLoopState.isActive) return
             if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 val player = mediaSession?.player ?: return
                 if (shouldPlayWhenReady && hasPausedAtEndOfQueue && player.repeatMode == Player.REPEAT_MODE_OFF && player.isCurrentMediaItemLast()) {
@@ -707,7 +762,7 @@ class PlayerService : MediaSessionService() {
             }
 
             val player = mediaSession?.player ?: return
-            if (player.isEndOfQueuePauseEnabled()) {
+            if (player.shouldPauseAtEndOfCurrentMediaItem()) {
                 hasPausedAtEndOfQueue = true
                 audioModeController.requestSpeed(player, playerPreferences.defaultPlaybackSpeed)
                 player.updatePauseAtEndOfMediaItems()
@@ -728,6 +783,7 @@ class PlayerService : MediaSessionService() {
 
         override fun onRenderedFirstFrame() {
             super.onRenderedFirstFrame()
+            videoFrameProcessingRetryMediaId = null
             val player = mediaSession?.player ?: return
             val currentMediaItem = player.currentMediaItem ?: return
 
@@ -775,12 +831,16 @@ class PlayerService : MediaSessionService() {
             super.onIsPlayingChanged(isPlaying)
             mediaSession?.player?.let { audioModeController.onPlayingChanged(it, isPlaying) }
             mediaSession?.run {
+                // 缓冲抖动引起的短暂 isPlaying 翻转不必写库，减少播放期间媒体库 Flow 刷新。
+                if (!isPlaying && player.playbackState == Player.STATE_BUFFERING) return@run
+                val currentMediaItem = player.currentMediaItem ?: return@run
+                if (!hasPlaybackReachedReady(currentMediaItem.mediaId)) return@run
+                val position = player.currentPosition
                 serviceScope.launch {
-                    val currentMediaItem = player.currentMediaItem ?: return@launch
                     val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(currentMediaItem)
                     mediaRepository.updateMediumPosition(
                         uri = playbackStateUri,
-                        position = player.currentPosition,
+                        position = position,
                     )
                 }
             }
@@ -821,65 +881,44 @@ class PlayerService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) {
             super.onPlayerError(error)
             Logger.error(TAG, "Player error: code=${error.errorCode} name=${error.errorCodeName}", error)
-            if (retryWithSoftwareDecoder(error)) return
+            if (retryWithVideoRenderer(error)) return
             retryWithFixedSource(error)
         }
     }
 
-    private fun retryWithSoftwareDecoder(error: PlaybackException): Boolean {
-        if (!isHardwareVideoDecoderError(error)) return false
+    private fun retryWithVideoRenderer(error: PlaybackException): Boolean {
         val session = mediaSession ?: return false
         val failedPlayer = session.player as? ExoPlayer ?: return false
         val mediaId = failedPlayer.currentMediaItem?.mediaId ?: return false
-        if (!softwareDecoderRetried.add(mediaId)) return false
-        val mediaItems = (0 until failedPlayer.mediaItemCount).map {
-            failedPlayer.getMediaItemAt(it).copy(
-                isVideoEffectsAvailable = shouldApplyVideoEffects(DecoderPriority.PREFER_APP),
-            )
+        val retryDecoderPriority = when {
+            isVideoFrameProcessingError(error) -> {
+                // 新管线出帧前只重试一次，避免持续失败时循环重建。
+                if (videoFrameProcessingRetryMediaId == mediaId) return false
+                videoFrameProcessingRetryMediaId = mediaId
+                activeDecoderPriority
+            }
+            isRecoverableHardwareDecoderError(error) -> {
+                if (!softwareDecoderRetried.add(mediaId)) return false
+                softwareFallbackMediaId = mediaId
+                DecoderPriority.PREFER_APP
+            }
+            else -> return false
         }
-        if (mediaItems.isEmpty()) return false
-
-        val currentIndex = failedPlayer.currentMediaItemIndex.coerceIn(0, mediaItems.lastIndex)
-        val playbackPosition = failedPlayer.currentPosition.coerceAtLeast(0L)
-        val shouldPlayWhenReady = failedPlayer.playWhenReady
-        val playbackParameters = failedPlayer.playbackParameters
-        val trackSelectionParameters = failedPlayer.trackSelectionParameters
-        val shuffleModeEnabled = failedPlayer.shuffleModeEnabled
-        val repeatMode = failedPlayer.repeatMode
-        val isSkipSilenceEnabled = failedPlayer.isSkipSilenceEnabledForPlayer
-        val subtitleDelayMilliseconds = failedPlayer.playerSpecificSubtitleDelayMilliseconds
-        val subtitleSpeed = failedPlayer.playerSpecificSubtitleSpeed
-        val retryPlayer = createPlayer(
-            decoderPriority = DecoderPriority.PREFER_APP,
-            assHandler = assHandler ?: return false,
+        Logger.info(TAG, "Retrying renderer error=${error.errorCodeName} decoder=${retryDecoderPriority.logName()}: ${mediaId.toPrivateMediaLogSummary()}")
+        return rebuildPlayerForDecoderPriority(
+            decoderPriority = retryDecoderPriority,
+            shouldForcePlayWhenReady = true,
         )
-        Logger.debug(TAG, "Retrying playback with software decoder: ${mediaId.toPrivateMediaLogSummary()}")
+    }
 
-        retryPlayer.setMediaItems(mediaItems, currentIndex, playbackPosition)
-        retryPlayer.restoreRuntimeState(
-            trackSelectionParameters = trackSelectionParameters,
-            shuffleModeEnabled = shuffleModeEnabled,
-            repeatMode = repeatMode,
-            isSkipSilenceEnabled = isSkipSilenceEnabled,
-            subtitleDelayMilliseconds = subtitleDelayMilliseconds,
-            subtitleSpeed = subtitleSpeed,
-            playbackParameters = playbackParameters,
-            mediaItemIndex = currentIndex,
-            positionMs = playbackPosition,
-        )
-        retryPlayer.playWhenReady = shouldPlayWhenReady
-
-        audioEffectsCoordinator.releaseLoudnessEnhancer()
-        failedPlayer.removeListener(playbackStateListener)
-        failedPlayer.removeAnalyticsListener(startupAnalyticsListener)
-        session.player = retryPlayer
-        retryPlayer.prepare()
-        failedPlayer.clearMediaItems()
-        failedPlayer.stop()
-        failedPlayer.release()
-        videoEffectsCoordinator.updateAvailability(retryPlayer)
-        applyAmbienceModeToPlayer(retryPlayer)
-        return true
+    private fun isVideoFrameProcessingError(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) return true
+        if (error.errorCode != PlaybackException.ERROR_CODE_UNSPECIFIED) return false
+        val cause = error.cause as? NoSuchElementException ?: return false
+        // Media3 的纹理队列异常也可能以未知运行错误上报。
+        return cause.stackTrace.any { frame ->
+            frame.className == "androidx.media3.effect.ExternalTextureManager"
+        }
     }
 
     private fun ExoPlayer.restoreRuntimeState(
@@ -903,34 +942,47 @@ class PlayerService : MediaSessionService() {
         seekTo(mediaItemIndex, positionMs)
     }
 
-    private fun switchPlayerDecoderPriority(decoderPriority: DecoderPriority) {
-        if (decoderPriority == activeDecoderPriority) return
-        val session = mediaSession ?: return
-        val currentPlayer = session.player as? ExoPlayer ?: return
+    private fun switchPlayerDecoderPriority(
+        decoderPriority: DecoderPriority,
+        shouldForceRebuildIfErrored: Boolean = false,
+    ) {
+        val currentPlayer = mediaSession?.player as? ExoPlayer ?: return
+        val hasError = currentPlayer.playerError != null
+        if (decoderPriority == activeDecoderPriority && !(shouldForceRebuildIfErrored && hasError)) return
+        rebuildPlayerForDecoderPriority(
+            decoderPriority = decoderPriority,
+            shouldForcePlayWhenReady = hasError,
+        )
+    }
+
+    private fun rebuildPlayerForDecoderPriority(
+        decoderPriority: DecoderPriority,
+        shouldForcePlayWhenReady: Boolean,
+    ): Boolean {
+        val session = mediaSession ?: return false
+        val currentPlayer = session.player as? ExoPlayer ?: return false
         // 会话接入新播放器前，整条队列必须携带新解码器的可用状态。
         val mediaItems = (0 until currentPlayer.mediaItemCount).map {
             currentPlayer.getMediaItemAt(it).copy(
+                hasRenderedFirstFrame = false,
                 isVideoEffectsAvailable = shouldApplyVideoEffects(decoderPriority),
             )
         }
         if (mediaItems.isEmpty()) {
             Logger.info(TAG, "Switch decoder to ${decoderPriority.logName()} without active media items")
-            val nextPlayer = createPlayer(
-                decoderPriority = decoderPriority,
-                assHandler = assHandler ?: return,
-            )
+            val nextPlayer = createPlayer(decoderPriority = decoderPriority)
             audioEffectsCoordinator.releaseLoudnessEnhancer()
             currentPlayer.removeListener(playbackStateListener)
             currentPlayer.removeAnalyticsListener(startupAnalyticsListener)
-            session.player = nextPlayer
+            session.replacePlayer(nextPlayer)
             currentPlayer.release()
             applyAmbienceModeToPlayer(nextPlayer)
-            return
+            return true
         }
 
         val currentIndex = currentPlayer.currentMediaItemIndex.coerceIn(0, mediaItems.lastIndex)
         val playbackPosition = currentPlayer.currentPosition.coerceAtLeast(0L)
-        val shouldPlayWhenReady = currentPlayer.playWhenReady
+        val shouldPlayWhenReady = shouldForcePlayWhenReady || currentPlayer.playWhenReady
         val playbackParameters = currentPlayer.playbackParameters
         val trackSelectionParameters = currentPlayer.trackSelectionParameters
         val shuffleModeEnabled = currentPlayer.shuffleModeEnabled
@@ -939,10 +991,7 @@ class PlayerService : MediaSessionService() {
         val subtitleDelayMilliseconds = currentPlayer.playerSpecificSubtitleDelayMilliseconds
         val subtitleSpeed = currentPlayer.playerSpecificSubtitleSpeed
         val currentDecoderPriority = activeDecoderPriority
-        val nextPlayer = createPlayer(
-            decoderPriority = decoderPriority,
-            assHandler = assHandler ?: return,
-        )
+        val nextPlayer = createPlayer(decoderPriority = decoderPriority)
         Logger.info(
             TAG,
             "Switch decoder from ${currentDecoderPriority.logName()} to ${decoderPriority.logName()} at index=$currentIndex position=$playbackPosition",
@@ -965,13 +1014,26 @@ class PlayerService : MediaSessionService() {
         audioEffectsCoordinator.releaseLoudnessEnhancer()
         currentPlayer.removeListener(playbackStateListener)
         currentPlayer.removeAnalyticsListener(startupAnalyticsListener)
-        session.player = nextPlayer
+        session.replacePlayer(nextPlayer)
         nextPlayer.prepare()
         currentPlayer.clearMediaItems()
         currentPlayer.stop()
         currentPlayer.release()
         videoEffectsCoordinator.updateAvailability(nextPlayer)
         applyAmbienceModeToPlayer(nextPlayer)
+        return true
+    }
+
+    private fun MediaSession.replacePlayer(nextPlayer: ExoPlayer) {
+        nextPlayer.playlistMetadata = player.playlistMetadata
+        player = nextPlayer
+        // Controller 跨播放器实例复用，通过会话 extras 通知画面重新绑定。
+        sessionExtras = Bundle(sessionExtras).apply {
+            putLong(CustomCommands.VIDEO_OUTPUT_GENERATION_KEY, ++videoOutputGeneration)
+            putString(CustomCommands.VIDEO_DECODER_PRIORITY_KEY, activeDecoderPriority.name)
+        }
+        customPictureInPictureOverlay?.replacePlayer(nextPlayer)
+        Logger.info(TAG, "Rebind video output generation=$videoOutputGeneration decoder=${activeDecoderPriority.logName()}")
     }
 
     private fun applyAmbienceModeToPlayer(player: ExoPlayer?) {
@@ -982,14 +1044,13 @@ class PlayerService : MediaSessionService() {
         )
     }
 
-    private fun isHardwareVideoDecoderError(error: PlaybackException): Boolean {
+    private fun isRecoverableHardwareDecoderError(error: PlaybackException): Boolean {
         if (!activeDecoderPriority.shouldRetryWithSoftwareDecoder()) return false
+        if (!error.isDecoderError()) return false
         val exoError = error as? ExoPlaybackException ?: return false
         if (exoError.type != ExoPlaybackException.TYPE_RENDERER) return false
-        if (exoError.rendererFormat?.sampleMimeType?.startsWith("video/") != true) return false
-        val rendererException = exoError.rendererException
-        if (rendererException !is MediaCodecRenderer.DecoderInitializationException && rendererException.cause == null) return false
-        return true
+        val mimeType = exoError.rendererFormat?.sampleMimeType
+        return mimeType == null || mimeType.startsWith("video/") || mimeType.startsWith("audio/")
     }
 
     // 解析失败后只对已识别的结构异常做定向容错重试
@@ -1066,16 +1127,14 @@ class PlayerService : MediaSessionService() {
                     item
                 }
                 val extractorsFactory = if (sourceFix.tsProgramMapPidFix != null) {
-                    MpegTsExtractorsFactory(assSubtitleParserFactory)
+                    MpegTsExtractorsFactory()
                 } else {
                     LenientExtractorsFactory()
                 }
-                val mediaSourceFactory = DefaultMediaSourceFactory(
+                val mediaSourceFactory = createMediaSourceFactory(
                     dataSourceFactory,
-                    extractorsFactory,
-                ).setSubtitleParserFactory(assSubtitleParserFactory)
-                sessionLoadErrorHandlingPolicy?.let(mediaSourceFactory::setLoadErrorHandlingPolicy)
-                sessionDrmSessionManagerProvider?.let(mediaSourceFactory::setDrmSessionManagerProvider)
+                    NormalizingSubtitleExtractorsFactory(extractorsFactory),
+                )
                 val mediaSource = mediaSourceFactory.createMediaSource(retryItem)
 
                 currentPlayer.removeMediaItem(index)
@@ -1106,56 +1165,29 @@ class PlayerService : MediaSessionService() {
 
     private data class PendingSubtitleSelection(
         val mediaId: String,
-        val subtitleTrackIndex: Int,
+        val subtitleKey: String,
         val canFallbackToBest: Boolean,
     )
 
     private fun createPlaybackExtractorsFactory(
-        assSubtitleParserFactory: AssSubtitleParserFactory,
-        assHandler: AssHandler,
         shouldUseFastStart: Boolean,
-    ): ExtractorsFactory {
-        val baseFactory = DefaultExtractorsFactory()
-        return ExtractorsFactory {
-            val extractors = baseFactory.createExtractors()
-            for (i in extractors.indices) {
-                if (extractors[i] is MatroskaExtractor) {
-                    extractors[i] = NormalizingAssMatroskaExtractor(
-                        assSubtitleParserFactory,
-                        assHandler,
-                    ).also { extractor ->
-                        if (shouldUseFastStart) {
-                            disableSeekForCues(extractor)
-                        }
-                    }
-                }
-            }
-            extractors
-        }
-    }
+        seekMap: SeekMap? = null,
+    ): ExtractorsFactory = NormalizingSubtitleExtractorsFactory(
+        delegate = FfmpegSubtitleExtractorsFactory(
+            matroskaFlags = if (shouldUseFastStart || seekMap != null) MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES else 0,
+        ),
+        seekMap = seekMap,
+    )
 
     private fun createMediaSourceFactory(
-        assSubtitleParserFactory: AssSubtitleParserFactory,
-        assHandler: AssHandler,
-        shouldUseFastStart: Boolean,
-    ): DefaultMediaSourceFactory = DefaultMediaSourceFactory(
-        DefaultDataSource.Factory(applicationContext),
-        createPlaybackExtractorsFactory(
-            assSubtitleParserFactory = assSubtitleParserFactory,
-            assHandler = assHandler,
-            shouldUseFastStart = shouldUseFastStart,
-        ),
-    ).setSubtitleParserFactory(assSubtitleParserFactory)
-
-    private fun disableSeekForCues(extractor: MatroskaExtractor) {
-        try {
-            val field = MatroskaExtractor::class.java.getDeclaredField("seekForCuesEnabled")
-            field.isAccessible = true
-            field.set(extractor, false)
-        } catch (e: Exception) {
-            Logger.error(TAG, "disableSeekForCues failed", e)
+        dataSourceFactory: DataSource.Factory,
+        extractorsFactory: ExtractorsFactory,
+    ): MediaSource.Factory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+        .withFfmpegSubtitles(dataSourceFactory)
+        .apply {
+            sessionLoadErrorHandlingPolicy?.let(::setLoadErrorHandlingPolicy)
+            sessionDrmSessionManagerProvider?.let(::setDrmSessionManagerProvider)
         }
-    }
 
     // 扫描 MP4 顶层 atom，检测连续出现的 moov box
     private fun detectDuplicateMoov(uri: Uri): SkipRegion? {
@@ -1311,39 +1343,39 @@ class PlayerService : MediaSessionService() {
 
     // 容错 ExtractorsFactory，Mp4 使用 LenientMp4Extractor，其余回退到默认实现
     private class LenientExtractorsFactory : ExtractorsFactory {
+        private val delegate = FfmpegSubtitleExtractorsFactory()
+
+        override fun setSubtitleParserFactory(factory: SubtitleParser.Factory) = apply {
+            delegate.setSubtitleParserFactory(factory)
+        }
+
         override fun createExtractors(): Array<Extractor> {
-            val defaults = DefaultExtractorsFactory().createExtractors()
+            val defaults = delegate.createExtractors()
             return Array(defaults.size + 1) { i ->
                 if (i == 0) LenientMp4Extractor() else defaults[i - 1]
             }
         }
     }
 
-    private class MpegTsExtractorsFactory(
-        private val subtitleParserFactory: SubtitleParser.Factory,
-    ) : ExtractorsFactory {
+    private class MpegTsExtractorsFactory : ExtractorsFactory {
+        private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
+
+        override fun setSubtitleParserFactory(factory: SubtitleParser.Factory) = apply {
+            subtitleParserFactory = factory
+        }
+
         override fun createExtractors(): Array<Extractor> = arrayOf(TsExtractor(subtitleParserFactory))
     }
 
     // 包装 Mp4Extractor，捕获 sample 级别的 ParserException
-    private class LenientMp4Extractor : Extractor {
-
-        private val delegate = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED)
-
-        override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
-
-        override fun init(output: ExtractorOutput) = delegate.init(output)
+    private class LenientMp4Extractor : ForwardingExtractor(Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED)) {
 
         override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = try {
-            delegate.read(input, seekPosition)
+            super.read(input, seekPosition)
         } catch (e: ParserException) {
             Logger.error(TAG, "Lenient extractor treating error as end of input", e)
             Extractor.RESULT_END_OF_INPUT
         }
-
-        override fun seek(position: Long, timeUs: Long) = delegate.seek(position, timeUs)
-
-        override fun release() = delegate.release()
     }
 
     private fun applySeekParameters(player: ExoPlayer) {
@@ -1415,9 +1447,11 @@ class PlayerService : MediaSessionService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future(Dispatchers.Default) {
             preciseSeekCoordinator.clearPreciseMediaIds()
-            val updatedMediaItems = updatedMediaItemsWithMetadata(mediaItems)
-            preciseSeekCoordinator.prepareCachedMediaItems(updatedMediaItems)
-            artworkLoader.loadInBackground(updatedMediaItems)
+            val updatedMediaItems = preciseSeekCoordinator.prepareCachedMediaItems(
+                updatedMediaItemsWithMetadata(mediaItems),
+            )
+            val initialItem = updatedMediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: updatedMediaItems.firstOrNull()
+            artworkLoader.loadForItem(initialItem)
             return@future MediaSession.MediaItemsWithStartPosition(updatedMediaItems, startIndex, startPositionMs)
         }
 
@@ -1426,9 +1460,9 @@ class PlayerService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = serviceScope.future(Dispatchers.Default) {
-            val updatedMediaItems = updatedMediaItemsWithMetadata(mediaItems)
-            preciseSeekCoordinator.prepareCachedMediaItems(updatedMediaItems)
-            artworkLoader.loadInBackground(updatedMediaItems)
+            val updatedMediaItems = preciseSeekCoordinator.prepareCachedMediaItems(
+                updatedMediaItemsWithMetadata(mediaItems, shouldPreparePlayback = false),
+            )
             return@future updatedMediaItems.toMutableList()
         }
 
@@ -1477,6 +1511,9 @@ class PlayerService : MediaSessionService() {
                         uri = playbackStateUri,
                         subtitleUri = subtitleUri,
                     )
+                    if (playerPreferences.shouldRememberSubtitleTrack) {
+                        mediaRepository.updateMediumSubtitleTrack(playbackStateUri, requireNotNull(newSubConfiguration.id))
+                    }
                     if (mediaSession?.player !== player || player.currentMediaItem?.mediaId != currentMediaItem.mediaId) {
                         return@future SessionResult(SessionError.ERROR_BAD_VALUE)
                     }
@@ -1488,6 +1525,8 @@ class PlayerService : MediaSessionService() {
                 }
 
                 CustomCommands.REMOVE_SUBTITLE_TRACK -> removeAddedSubtitle(args)
+                CustomCommands.ADD_AUDIO_TRACK -> handleAddAudioTrackCommand(TAG, args, mediaSession?.player) { pendingExternalAudioSelection = it }
+                CustomCommands.REMOVE_AUDIO_TRACK -> handleRemoveAudioTrackCommand(TAG, args, mediaSession?.player) { pendingExternalAudioSelection = it }
 
                 CustomCommands.PRECISE_SEEK_TO -> {
                     val targetPositionMs = args.getLong(CustomCommands.SEEK_POSITION_MS_KEY, C.TIME_UNSET)
@@ -1500,7 +1539,7 @@ class PlayerService : MediaSessionService() {
                 CustomCommands.SET_SKIP_SILENCE_ENABLED -> {
                     val isSkipSilenceEnabled = args.getBoolean(CustomCommands.SKIP_SILENCE_ENABLED_KEY)
                     mediaSession?.player?.isSkipSilenceEnabledForPlayer = isSkipSilenceEnabled
-                    mediaSession?.sessionExtras = Bundle().apply {
+                    mediaSession?.sessionExtras = Bundle(mediaSession?.sessionExtras ?: Bundle.EMPTY).apply {
                         putBoolean(CustomCommands.SKIP_SILENCE_ENABLED_KEY, isSkipSilenceEnabled)
                     }
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)
@@ -1589,6 +1628,15 @@ class PlayerService : MediaSessionService() {
 
                 CustomCommands.GET_VIDEO_FORMAT -> {
                     val format = videoEffectsCoordinator.currentFormat
+                    val directVideoRenderer = (mediaSession?.player as? ExoPlayer)?.activeDirectVideoRenderer()
+                    val isDirectVideoOutput = directVideoRenderer != null
+                    val colorTransfer = resolveVideoColorTransfer(
+                        inputColorTransfer = format?.colorInfo?.colorTransfer ?: C.INDEX_UNSET,
+                        outputColorTransfer = directVideoRenderer?.outputColorTransfer ?: C.INDEX_UNSET,
+                    )
+                    val isHdr = videoEffectsCoordinator.isCurrentHdr ||
+                        colorTransfer == C.COLOR_TRANSFER_ST2084 ||
+                        colorTransfer == C.COLOR_TRANSFER_HLG
                     return@future SessionResult(
                         SessionResult.RESULT_SUCCESS,
                         Bundle().apply {
@@ -1596,10 +1644,11 @@ class PlayerService : MediaSessionService() {
                             putString(CustomCommands.VIDEO_DECODER_NAME_KEY, videoEffectsCoordinator.currentDecoderName)
                             putInt(CustomCommands.VIDEO_WIDTH_KEY, format?.width ?: 0)
                             putInt(CustomCommands.VIDEO_HEIGHT_KEY, format?.height ?: 0)
-                            putInt(CustomCommands.VIDEO_COLOR_TRANSFER_KEY, format?.colorInfo?.colorTransfer ?: C.INDEX_UNSET)
+                            putInt(CustomCommands.VIDEO_COLOR_TRANSFER_KEY, colorTransfer)
                             putInt(CustomCommands.VIDEO_COLOR_STANDARD_KEY, format?.colorInfo?.colorSpace ?: C.INDEX_UNSET)
                             putInt(CustomCommands.VIDEO_COLOR_RANGE_KEY, format?.colorInfo?.colorRange ?: C.INDEX_UNSET)
-                            putBoolean(CustomCommands.IS_VIDEO_HDR_KEY, videoEffectsCoordinator.isCurrentHdr)
+                            putBoolean(CustomCommands.IS_VIDEO_HDR_KEY, isHdr)
+                            putBoolean(CustomCommands.IS_DIRECT_VIDEO_OUTPUT_KEY, isDirectVideoOutput)
                             putBoolean(CustomCommands.IS_VIDEO_EFFECTS_AVAILABLE_KEY, videoEffectsCoordinator.isAvailable())
                             putBoolean(CustomCommands.IS_VIDEO_EFFECTS_ACTIVE_KEY, videoEffectsCoordinator.isEffectActive)
                         },
@@ -1678,6 +1727,7 @@ class PlayerService : MediaSessionService() {
                         context = applicationContext,
                         onStopPlayback = ::stopPlayerSession,
                         isDarkTheme = ::isCustomPipDarkTheme,
+                        resolveStyle = { playerPreferences.customPictureInPictureStyle },
                     ).also { customPictureInPictureOverlay = it }
                     val isShown = overlay.show(player)
                     return@future SessionResult(
@@ -1711,26 +1761,27 @@ class PlayerService : MediaSessionService() {
 
     private fun createPlayer(
         decoderPriority: DecoderPriority,
-        assHandler: AssHandler,
     ): ExoPlayer {
         activeDecoderPriority = decoderPriority
         videoEffectsCoordinator.setDecoderPriority(decoderPriority)
         val extensionRendererMode = decoderPriority.extensionRendererMode()
         val shouldEnableDecoderFallback = decoderPriority.shouldEnableDecoderFallback()
-        val shouldUseAudioExtensionFallback = decoderPriority.shouldUseAudioExtensionFallback()
         val preferences = playerPreferences
-        val spatializer = DolbyAudioCapabilities.spatializerStatus(applicationContext)
-        val oemDolby = DolbyAudioCapabilities.oemDolbyProcessing(applicationContext)
-        Logger.info(
-            TAG,
-            "Create player decoder=${decoderPriority.logName()} policy=$decoderPriority extensionRendererMode=$extensionRendererMode decoderFallback=$shouldEnableDecoderFallback audioExtensionFallback=$shouldUseAudioExtensionFallback spatial=${preferences.isSpatialAudioEnabled} spatializer(supported=${spatializer.isSupported}, available=${spatializer.isAvailable}, enabled=${spatializer.isEnabled}) oemDolby(present=${oemDolby.isPresent}, implementer=${oemDolby.implementer}, effect=${oemDolby.effectName})",
-        )
+        serviceScope.launch(ioDispatcher) {
+            val spatializer = DolbyAudioCapabilities.spatializerStatus(applicationContext)
+            val oemDolby = DolbyAudioCapabilities.oemDolbyProcessing(applicationContext)
+            Logger.info(
+                TAG,
+                "Create player decoder=${decoderPriority.logName()} policy=$decoderPriority extensionRendererMode=$extensionRendererMode decoderFallback=$shouldEnableDecoderFallback spatial=${preferences.isSpatialAudioEnabled} spatializer(supported=${spatializer.isSupported}, available=${spatializer.isAvailable}, enabled=${spatializer.isEnabled}) oemDolby(present=${oemDolby.isPresent}, implementer=${oemDolby.implementer}, effect=${oemDolby.effectName})",
+            )
+        }
         val renderersFactory = NormalizingRenderersFactory(
             context = applicationContext,
             audioProcessors = audioEffectsCoordinator.createAudioProcessors(preferences),
             shouldUseAudioExtensionFallback = shouldUseAudioExtensionFallback,
             audioModeController = audioModeController,
             downmixNarrowRoute = preferences.isDownmixNarrowRouteEnabled,
+            shouldUseWindowsMediaFallback = decoderPriority != DecoderPriority.DEVICE_ONLY,
         )
             .setMediaCodecSelector(DolbyPreferringMediaCodecSelector)
             .setEnableDecoderFallback(shouldEnableDecoderFallback)
@@ -1739,6 +1790,7 @@ class PlayerService : MediaSessionService() {
         val trackSelector = DefaultTrackSelector(applicationContext).apply {
             setParameters(
                 buildUponParameters()
+                    .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
                     .setPreferredAudioLanguage(preferences.preferredAudioLanguage)
                     .setPreferredTextLanguage(preferences.preferredSubtitleLanguage),
             )
@@ -1746,7 +1798,7 @@ class PlayerService : MediaSessionService() {
 
         return ExoPlayer.Builder(applicationContext)
             .setMediaSourceFactory(sessionMediaSourceFactory)
-            .setRenderersFactory(renderersFactory.withAssSupport(assHandler))
+            .setRenderersFactory(renderersFactory)
             .setTrackSelector(trackSelector)
             .setLoadControl(PlaybackLoadControl())
             .setSeekParameters(EXACT_SEEK_PARAMETERS)
@@ -1757,8 +1809,8 @@ class PlayerService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(preferences.shouldPauseOnHeadsetDisconnect)
             .build()
             .also {
-                assHandler.init(it)
                 applySeekParameters(it)
+                abLoopState.bindPlayer(it, serviceScope) { it.updatePauseAtEndOfMediaItems() }
                 it.addListener(playbackStateListener)
                 it.addAnalyticsListener(startupAnalyticsListener)
                 audioModeController.attach(it)
@@ -1775,10 +1827,19 @@ class PlayerService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeServiceInstanceCount.incrementAndGet()
+        sessionGeneration.incrementAndGet()
         serviceScope.launch {
             preferencesRepository.playerPreferences
                 .distinctUntilChanged { old, new -> old.decoderPriority == new.decoderPriority }
-                .collect { preferences -> switchPlayerDecoderPriority(preferences.decoderPriority) }
+                .collect { preferences ->
+                    softwareFallbackMediaId = null
+                    softwareDecoderRetried.clear()
+                    switchPlayerDecoderPriority(
+                        decoderPriority = preferences.decoderPriority,
+                        shouldForceRebuildIfErrored = true,
+                    )
+                }
         }
         serviceScope.launch {
             preferencesRepository.playerPreferences
@@ -1836,26 +1897,30 @@ class PlayerService : MediaSessionService() {
                     mediaSession?.player?.updatePauseAtEndOfMediaItems(preferences)
                 }
         }
-        val assHandler = AssHandler(renderType = resolveAssRenderType())
-        this.assHandler = assHandler
-        AssHandlerRegistry.register(assHandler)
         serviceScope.launch {
-            subtitleFontRepository.source.collect { source ->
-                assHandler.syncExternalSubtitleFonts(source)
+            preferencesRepository.playerPreferences
+                .distinctUntilChanged { old, new ->
+                    old.customPictureInPictureStyle == new.customPictureInPictureStyle
+                }
+                .collect { preferences ->
+                    customPictureInPictureOverlay?.updateStyle(preferences.customPictureInPictureStyle)
+                }
+        }
+        serviceScope.launch {
+            preferencesRepository.applicationPreferences
+                .distinctUntilChanged { old, new -> old.themeConfig == new.themeConfig }
+                .collect {
+                    customPictureInPictureOverlay?.refreshTheme()
+                }
+        }
+        serviceScope.launch {
+            var previousFonts = subtitleFontRepository.library.value.fonts
+            subtitleFontRepository.library.collect { library ->
+                if (library.fonts == previousFonts) return@collect
+                previousFonts = library.fonts
+                refreshExternalSubtitleFonts()
             }
         }
-        val assSubtitleParserFactory = AssSubtitleParserFactory(assHandler)
-        this.assSubtitleParserFactory = assSubtitleParserFactory
-        fastStartMediaSourceFactory = createMediaSourceFactory(
-            assSubtitleParserFactory = assSubtitleParserFactory,
-            assHandler = assHandler,
-            shouldUseFastStart = true,
-        )
-        preciseSeekMediaSourceFactory = createMediaSourceFactory(
-            assSubtitleParserFactory = assSubtitleParserFactory,
-            assHandler = assHandler,
-            shouldUseFastStart = false,
-        )
         sessionMediaSourceFactory = object : MediaSource.Factory {
             override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
                 sessionDrmSessionManagerProvider = drmSessionManagerProvider
@@ -1867,14 +1932,13 @@ class PlayerService : MediaSessionService() {
                 return this
             }
 
-            override fun getSupportedTypes(): IntArray = fastStartMediaSourceFactory.supportedTypes
+            override fun getSupportedTypes(): IntArray = DefaultMediaSourceFactory(applicationContext).supportedTypes
 
             override fun createMediaSource(mediaItem: MediaItem): MediaSource = this@PlayerService.createMediaSource(mediaItem)
         }
 
         val player = createPlayer(
             decoderPriority = playerPreferences.decoderPriority,
-            assHandler = assHandler,
         )
 
         try {
@@ -1898,6 +1962,11 @@ class PlayerService : MediaSessionService() {
                             .build(),
                     ),
                 )
+                setExtras(
+                    Bundle().apply {
+                        putString(CustomCommands.VIDEO_DECODER_PRIORITY_KEY, activeDecoderPriority.name)
+                    },
+                )
             }.build()
         } catch (e: Exception) {
             Logger.error(TAG, "Failed to create media session", e)
@@ -1918,8 +1987,7 @@ class PlayerService : MediaSessionService() {
         customPictureInPictureOverlay = null
         audioEffectsCoordinator.releaseLoudnessEnhancer()
         preciseSeekCoordinator.release()
-        assHandler?.let(AssHandlerRegistry::unregister)
-        assHandler = null
+        abLoopState.release()
         mediaSession?.run {
             player.clearMediaItems()
             player.stop()
@@ -1928,23 +1996,44 @@ class PlayerService : MediaSessionService() {
             release()
             mediaSession = null
         }
-        applicationScope.launch(ioDispatcher) { smbPlaybackSessions.close() }
-        subtitleCacheDir.deleteFiles()
+        val remainingInstances = activeServiceInstanceCount.decrementAndGet().coerceAtLeast(0)
+        val destroyGeneration = sessionGeneration.get()
+        val destroyStartedAtMs = System.currentTimeMillis()
+        applicationScope.launch(ioDispatcher) {
+            smbPlaybackSessions.close()
+            if (remainingInstances != 0) return@launch
+            // 逐文件复核会话代次与修改时间，避免新会话刚写入的共享字幕被旧清理误删。
+            val files = subtitleCacheDir.listFiles() ?: return@launch
+            for (file in files) {
+                synchronized(subtitleCacheLock) {
+                    if (activeServiceInstanceCount.get() != 0 || sessionGeneration.get() != destroyGeneration) {
+                        return@launch
+                    }
+                    if (file.lastModified() <= destroyStartedAtMs) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
         mediaParserRetried.clear()
         softwareDecoderRetried.clear()
+        softwareFallbackMediaId = null
         serviceScope.cancel()
     }
 
     private fun stopPlayerSession() {
         customPictureInPictureOverlay?.dismiss()
         mediaSession?.run {
-            serviceScope.launch {
-                val currentMediaItem = player.currentMediaItem ?: return@launch
-                val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(currentMediaItem)
-                mediaRepository.updateMediumPosition(
-                    uri = playbackStateUri,
-                    position = player.currentPosition,
-                )
+            val currentMediaItem = player.currentMediaItem
+            val position = player.currentPosition
+            if (currentMediaItem != null && hasPlaybackReachedReady(currentMediaItem.mediaId)) {
+                serviceScope.launch {
+                    val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(currentMediaItem)
+                    mediaRepository.updateMediumPosition(
+                        uri = playbackStateUri,
+                        position = position,
+                    )
+                }
             }
             player.clearMediaItems()
             player.stop()
@@ -1954,227 +2043,33 @@ class PlayerService : MediaSessionService() {
 
     private suspend fun updatedMediaItemsWithMetadata(
         mediaItems: List<MediaItem>,
-    ): List<MediaItem> = supervisorScope {
-        mediaItems.map { mediaItem ->
-            async {
-                val uri = mediaItem.mediaId.toUri()
-                val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(mediaItem)
-                val playbackStateCandidates = playbackStateCoordinator.playbackStateCandidates(mediaItem)
-                val primaryVideoState = mediaRepository.getVideoState(uri = playbackStateUri)
-                val fallbackVideoState = playbackStateCandidates
-                    .firstOrNull { candidate -> candidate != playbackStateUri }
-                    ?.let { fallbackUri ->
-                        mediaRepository.getVideoState(uri = fallbackUri)
-                    }
-                playbackStateCoordinator.migrateFallbackStateToPlaybackStateUri(
-                    playbackStateUri = playbackStateUri,
-                    primaryVideoState = primaryVideoState,
-                    fallbackVideoState = fallbackVideoState,
-                )
-                val video = mediaRepository.getVideoByUri(uri = playbackStateUri)
-                val videoState = playbackStateCoordinator.mergeVideoState(
-                    primaryVideoState = primaryVideoState,
-                    fallbackVideoState = fallbackVideoState,
-                )
-
-                val externalSubs = videoState?.externalSubs ?: emptyList()
-                val validExternalSubs = externalSubs.map { onlineSubtitleRepository.resolveSubtitle(it) }.filter { subUri ->
-                    if (externalSubtitleLoader.isDirectSubtitleUri(subUri)) return@filter true
-                    try {
-                        contentResolver.openInputStream(subUri)?.close()
-                        true
-                    } catch (_: Exception) {
-                        Logger.debug(TAG, "Removing stale external subtitle: $subUri")
-                        false
-                    }
-                }
-                if (validExternalSubs != externalSubs) {
-                    mediaRepository.updateExternalSubs(
-                        uri = playbackStateUri,
-                        externalSubs = validExternalSubs,
-                    )
-                }
-                val existingSubConfigurations = mediaItem.localConfiguration?.subtitleConfigurations ?: emptyList()
-                val restoredSubConfigurations = validExternalSubs.map { subtitleUri ->
-                    externalSubtitleLoader.buildConfiguration(
-                        uri = subtitleUri,
-                        subtitleEncoding = playerPreferences.subtitleTextEncoding,
-                    )
-                }
-                val mergedSubConfigurations = externalSubtitleLoader.mergeConfigurations(
-                    existing = existingSubConfigurations,
-                    incoming = restoredSubConfigurations,
-                )
-
-                // 先写入占位封面，后台再异步加载真实封面
-                val artworkUri = artworkLoader.defaultArtworkUri()
-
-                val title = mediaItem.mediaMetadata.title ?: video?.nameWithExtension ?: getFilenameFromUri(uri)
-                val positionMs = mediaItem.mediaMetadata.positionMs ?: videoState?.position
-                val durationMs = mediaItem.mediaMetadata.durationMs
-                    ?: video?.duration?.takeIf { it > 0L }
-                    ?: extractDurationMs(uri)
-                val videoScale = mediaItem.mediaMetadata.videoZoom ?: videoState?.videoScale
-                val audioTrackIndex = mediaItem.mediaMetadata.audioTrackIndex ?: videoState?.audioTrackIndex
-                val subtitleTrackIndex = mediaItem.mediaMetadata.subtitleTrackIndex ?: videoState?.subtitleTrackIndex
-                val subtitleDelay = mediaItem.mediaMetadata.subtitleDelayMilliseconds ?: videoState?.subtitleDelayMilliseconds
-                val subtitleSpeed = mediaItem.mediaMetadata.subtitleSpeed ?: videoState?.subtitleSpeed
-                if (primaryVideoState != null && fallbackVideoState != null) {
-                    positionMs?.takeIf { primaryVideoState.position == null }?.let { position ->
-                        mediaRepository.updateMediumPosition(
-                            uri = playbackStateUri,
-                            position = position,
-                        )
-                    }
-                    audioTrackIndex?.takeIf { primaryVideoState.audioTrackIndex == null }?.let { index ->
-                        mediaRepository.updateMediumAudioTrack(
-                            uri = playbackStateUri,
-                            audioTrackIndex = index,
-                        )
-                    }
-                    subtitleTrackIndex?.takeIf { primaryVideoState.subtitleTrackIndex == null }?.let { index ->
-                        mediaRepository.updateMediumSubtitleTrack(
-                            uri = playbackStateUri,
-                            subtitleTrackIndex = index,
-                        )
-                    }
-                    if (primaryVideoState.externalSubs.isEmpty() && validExternalSubs.isNotEmpty()) {
-                        mediaRepository.updateExternalSubs(
-                            uri = playbackStateUri,
-                            externalSubs = validExternalSubs,
-                        )
-                    }
-                    subtitleDelay?.takeIf { primaryVideoState.subtitleDelayMilliseconds == 0L }?.let { delay ->
-                        mediaRepository.updateSubtitleDelay(
-                            uri = playbackStateUri,
-                            delay = delay,
-                        )
-                    }
-                    subtitleSpeed?.takeIf { kotlin.math.abs(primaryVideoState.subtitleSpeed - 1f) <= 0.001f }?.let { speed ->
-                        if (kotlin.math.abs(speed - 1f) > 0.001f) {
-                            mediaRepository.updateSubtitleSpeed(
-                                uri = playbackStateUri,
-                                speed = speed,
-                            )
-                        }
-                    }
-                    videoScale?.takeIf { kotlin.math.abs(primaryVideoState.videoScale - 1f) <= 0.001f }?.let { scale ->
-                        if (kotlin.math.abs(scale - 1f) > 0.001f) {
-                            mediaRepository.updateMediumZoom(
-                                uri = playbackStateUri,
-                                zoom = scale,
-                            )
-                        }
-                    }
-                }
-                // 编码宽高仅供播放列表分辨率标签
-                val videoWidth = video?.width
-                val videoHeight = video?.height
-                val mediaPath = video?.path ?: videoState?.path ?: getPath(uri) ?: uri.path
-                val isLocalUri = uri.scheme == ContentResolver.SCHEME_FILE || uri.scheme == ContentResolver.SCHEME_CONTENT
-                val isApproximateSeekEnabled = isLocalUri && mediaPath?.endsWith(".mkv", ignoreCase = true) == true
-
-                mediaItem.buildUpon().apply {
-                    setSubtitleConfigurations(mergedSubConfigurations)
-                    setMediaMetadata(
-                        MediaMetadata.Builder().apply {
-                            setTitle(title)
-                            setArtworkUri(artworkUri)
-                            setDurationMs(durationMs)
-                            setExtras(
-                                positionMs = positionMs,
-                                videoScale = videoScale,
-                                audioTrackIndex = audioTrackIndex,
-                                subtitleTrackIndex = subtitleTrackIndex,
-                                subtitleDelayMilliseconds = subtitleDelay,
-                                subtitleSpeed = subtitleSpeed,
-                                addedSubtitleIds = validExternalSubs.map(Uri::toString),
-                                videoWidth = videoWidth,
-                                videoHeight = videoHeight,
-                                isApproximateSeekEnabled = isApproximateSeekEnabled,
-                                isVideoEffectsAvailable = shouldApplyVideoEffects(activeDecoderPriority),
-                                requestHeaders = mediaItem.mediaMetadata.requestHeaders,
-                                remoteServerId = mediaItem.mediaMetadata.remoteServerId,
-                                remoteFilePath = mediaItem.mediaMetadata.remoteFilePath,
-                                remoteProtocol = mediaItem.mediaMetadata.remoteProtocol,
-                                localParentPath = mediaItem.mediaMetadata.localParentPath,
-                                remoteDirectoryPath = mediaItem.mediaMetadata.remoteDirectoryPath,
-                            )
-                        }.build(),
-                    )
-                }.build()
-            }
-        }.awaitAll()
-    }
-
-    private fun extractDurationMs(uri: Uri): Long? {
-        if (uri.isNonMediaStoreContentUri()) return null
-
-        var retriever: MediaMetadataRetriever? = null
-        return try {
-            retriever = MediaMetadataRetriever()
-            retriever.setDataSource(applicationContext, uri)
-            val duration = retriever.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_DURATION,
-            )?.toLongOrNull()
-            duration?.takeIf { it > 0L }
-        } catch (_: Exception) {
-            null
-        } finally {
-            retriever?.release()
-        }
-    }
-
-    private fun Uri.isNonMediaStoreContentUri(): Boolean = scheme == ContentResolver.SCHEME_CONTENT && authority != MediaStore.AUTHORITY
+        shouldPreparePlayback: Boolean = true,
+    ): List<MediaItem> = metadataLoader.load(
+        mediaItems = mediaItems,
+        preferences = playerPreferences,
+        artworkUri = artworkLoader.defaultArtworkUri(),
+        isVideoEffectsAvailable = shouldApplyVideoEffects(activeDecoderPriority),
+        shouldPreparePlayback = shouldPreparePlayback,
+    )
 
     private fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val requestHeaders = mediaItem.mediaMetadata.requestHeaders
         val uri = mediaItem.localConfiguration?.uri
-        val isRemoteSource = uri?.scheme in REMOTE_SOURCE_URI_SCHEMES || requestHeaders.isNotEmpty()
         val dataSourceFactory = createDataSourceFactory(uri, requestHeaders)
         val cachedSeekMap = preciseSeekCoordinator.cachedSeekMap(mediaItem.mediaId)
         val shouldUseFastStart = mediaItem.mediaMetadata.isApproximateSeekEnabled && mediaItem.mediaId !in preciseSeekCoordinator
-        if (cachedSeekMap != null && !shouldUseFastStart) {
-            // 使用预解析的 SeekMap 注入到 extractor，跳过慢速 Cues 加载
-            val factory = DefaultMediaSourceFactory(
-                dataSourceFactory,
-                createSeekMapInjectedExtractorsFactory(cachedSeekMap),
-            ).setSubtitleParserFactory(assSubtitleParserFactory)
-            sessionLoadErrorHandlingPolicy?.let(factory::setLoadErrorHandlingPolicy)
-            sessionDrmSessionManagerProvider?.let(factory::setDrmSessionManagerProvider)
-            return factory.createMediaSource(mediaItem)
-        }
-
-        val currentAssHandler = assHandler
-        if (!isRemoteSource && currentAssHandler == null) {
-            return if (shouldUseFastStart) {
-                fastStartMediaSourceFactory.createMediaSource(mediaItem)
-            } else {
-                preciseSeekMediaSourceFactory.createMediaSource(mediaItem)
-            }
-        }
-
-        if (currentAssHandler != null) {
-            val mediaSourceFactory = DefaultMediaSourceFactory(
-                dataSourceFactory,
-                createPlaybackExtractorsFactory(
-                    assSubtitleParserFactory = assSubtitleParserFactory,
-                    assHandler = currentAssHandler,
-                    shouldUseFastStart = shouldUseFastStart,
-                ),
-            ).setSubtitleParserFactory(assSubtitleParserFactory)
-            sessionLoadErrorHandlingPolicy?.let(mediaSourceFactory::setLoadErrorHandlingPolicy)
-            sessionDrmSessionManagerProvider?.let(mediaSourceFactory::setDrmSessionManagerProvider)
-            return mediaSourceFactory.createMediaSource(mediaItem)
-        }
-
-        return DefaultMediaSourceFactory(dataSourceFactory)
-            .apply {
-                sessionLoadErrorHandlingPolicy?.let(::setLoadErrorHandlingPolicy)
-                sessionDrmSessionManagerProvider?.let(::setDrmSessionManagerProvider)
-            }
-            .setSubtitleParserFactory(assSubtitleParserFactory)
-            .createMediaSource(mediaItem)
+        val videoSource = createMediaSourceFactory(
+            dataSourceFactory = dataSourceFactory,
+            extractorsFactory = createPlaybackExtractorsFactory(
+                shouldUseFastStart = shouldUseFastStart,
+                seekMap = cachedSeekMap.takeUnless { shouldUseFastStart },
+            ),
+        ).createMediaSource(mediaItem)
+        return mergeExternalAudioSources(
+            videoSource = videoSource,
+            externalAudioTracks = mediaItem.mediaMetadata.addedAudioTracks,
+            createDataSourceFactory = ::createDataSourceFactory,
+        )
     }
 
     private fun createDataSourceFactory(
@@ -2184,12 +2079,15 @@ class PlayerService : MediaSessionService() {
         if (uri?.scheme == "smb") {
             val username = requestHeaders["_smb_username"].orEmpty()
             val password = requestHeaders["_smb_password"].orEmpty()
-            return SmbDataSource.Factory(smbPlaybackSessions, username, password)
+            return DefaultDataSource.Factory(
+                applicationContext,
+                SmbDataSource.Factory(smbPlaybackSessions, username, password),
+            )
         }
         if (uri?.scheme == "ftp") {
             val username = requestHeaders["_ftp_username"].orEmpty()
             val password = requestHeaders["_ftp_password"].orEmpty()
-            return FtpDataSource.Factory(username, password)
+            return DefaultDataSource.Factory(applicationContext, FtpDataSource.Factory(username, password))
         }
 
         val httpHeaders = requestHeaders.filterKeys { !it.startsWith("_") }
@@ -2200,22 +2098,6 @@ class PlayerService : MediaSessionService() {
         val httpFactory = OkHttpDataSource.Factory(webDavClient.playbackClient)
             .setDefaultRequestProperties(httpHeaders)
         return DefaultDataSource.Factory(applicationContext, httpFactory)
-    }
-
-    // 创建注入了预解析 SeekMap 的 ExtractorsFactory
-    private fun createSeekMapInjectedExtractorsFactory(
-        seekMap: androidx.media3.extractor.SeekMap,
-    ): ExtractorsFactory = ExtractorsFactory {
-        val baseFactory = DefaultExtractorsFactory()
-        val extractors = baseFactory.createExtractors()
-        for (i in extractors.indices) {
-            if (extractors[i] is MatroskaExtractor) {
-                val assExtractor = NormalizingAssMatroskaExtractor(assSubtitleParserFactory, assHandler!!)
-                disableSeekForCues(assExtractor)
-                extractors[i] = SeekMapInjectingExtractor(assExtractor, seekMap)
-            }
-        }
-        extractors
     }
 
     // 在主线程播放列表中按 mediaId 查找对应的 Player、索引和 MediaItem
@@ -2229,13 +2111,14 @@ class PlayerService : MediaSessionService() {
         Triple(player, index, player.getMediaItemAt(index))
     }
 
-    // 无内置字幕时加载外部字幕（同名文件 + 已持久化的用户添加字幕）
+    // 同目录字幕与已添加字幕合并加载，切换媒体时取消过期任务。
     private fun loadExternalSubtitlesForCurrentItem(
         mediaId: String,
         requestHeaders: Map<String, String>,
         onNoNewSubtitles: () -> Unit = {},
     ) {
-        serviceScope.launch(Dispatchers.IO) {
+        externalSubtitleLoadJob?.cancel()
+        externalSubtitleLoadJob = serviceScope.launch(ioDispatcher) {
             val currentMediaItem = findMediaItemInSession(mediaId)?.third
             val playbackStateUri = currentMediaItem?.let { playbackStateCoordinator.resolvePlaybackStateUri(it) }
                 ?: mediaRepository.getCanonicalMediaUri(uri = mediaId)
@@ -2291,24 +2174,22 @@ class PlayerService : MediaSessionService() {
 
         val textTracks = subtitleTrackSelector.supportedTextTracks(player.currentTracks)
         val selectedIndex = textTracks.indexOfFirst { it.isSelected }
-        val removedIndex = textTracks.indexOfFirst { it.externalSubtitleId(player.externalSubtitleIds()) == subtitleId }
         val selectedSubtitleId = textTracks.getOrNull(selectedIndex)?.getTrackFormat(0)?.id?.withoutTrackPeriodPrefix()
             ?.takeUnless { it == subtitleId }
-        val newSelectedIndex = when {
-            selectedIndex == removedIndex -> -1
-            removedIndex in 0 until selectedIndex -> selectedIndex - 1
-            else -> selectedIndex
-        }
+        val selectedSubtitleKey = textTracks.getOrNull(selectedIndex)
+            ?.takeUnless { it.externalSubtitleId(player.externalSubtitleIds()) == subtitleId }
+            ?.subtitleKey(player.externalSubtitleIds(), selectedIndex)
+            ?: SUBTITLE_DISABLED_KEY
         val playbackStateUri = playbackStateCoordinator.resolvePlaybackStateUri(mediaItem)
         val externalSubs = mediaRepository.getVideoState(playbackStateUri)?.externalSubs.orEmpty()
         mediaRepository.updateExternalSubs(playbackStateUri, externalSubs.filterNot { it.toString() == subtitleId })
-        mediaRepository.updateMediumSubtitleTrack(playbackStateUri, newSelectedIndex)
+        mediaRepository.updateMediumSubtitleTrack(playbackStateUri, selectedSubtitleKey)
         if (mediaSession?.player !== player || player.currentMediaItem?.mediaId != mediaItem.mediaId) {
             return SessionResult(SessionError.ERROR_BAD_VALUE)
         }
 
         pendingExternalSubtitleSelection = ExternalSubtitleSelection(mediaItem.mediaId, selectedSubtitleId)
-        player.removeAdditionalSubtitleConfiguration(subtitleId, newSelectedIndex)
+        player.removeAdditionalSubtitleConfiguration(subtitleId, selectedSubtitleKey)
         return SessionResult(SessionResult.RESULT_SUCCESS)
     }
 
@@ -2418,35 +2299,53 @@ class PlayerService : MediaSessionService() {
         if (textTracks.isEmpty()) return
 
         val mediaId = currentMediaItem?.mediaId
-        val rememberedSubtitleTrackIndex = pendingRememberedSubtitleSelection
+        val rememberedSubtitleKey = pendingRememberedSubtitleSelection
             ?.takeIf { it.mediaId == mediaId }
-            ?.subtitleTrackIndex
-            ?: currentMediaItem?.mediaMetadata?.subtitleTrackIndex.takeIf { playerPreferences.shouldRememberSubtitleTrack }
-        if (rememberedSubtitleTrackIndex in textTracks.indices || shouldFallbackToBest) {
-            pendingRememberedSubtitleSelection = null
-        }
-
-        subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
+            ?.subtitleKey
+            ?: currentMediaItem?.mediaMetadata?.subtitleTrackKey.takeIf { playerPreferences.shouldRememberSubtitleTrack }
+        val didRestore = subtitleTrackSelector.switchToRememberedOrBestSubtitleTrack(
             player = this,
             textTracks = textTracks,
-            rememberedSubtitleTrackIndex = rememberedSubtitleTrackIndex,
+            rememberedSubtitleKey = rememberedSubtitleKey,
             shouldFallbackToBest = shouldFallbackToBest,
         )
+        if (didRestore) pendingRememberedSubtitleSelection = null
     }
 
-    private fun AssHandler.syncExternalSubtitleFonts(source: ExternalSubtitleFontSource?) {
-        source?.fonts.orEmpty().forEach { font ->
-            val file = File(font.absolutePath)
-            if (!file.exists() || !file.isFile) return@forEach
-            runCatching {
-                addFont(font.displayName, file.readBytes())
-            }.onFailure { throwable ->
-                Logger.error(TAG, "Failed to register external subtitle font: ${font.displayName}", throwable)
+    private fun refreshExternalSubtitleFonts() {
+        val player = mediaSession?.player ?: return
+        val mediaItem = player.currentMediaItem ?: return
+        val tracks = subtitleTrackSelector.supportedTextTracks(player.currentTracks)
+        val selectedIndex = tracks.indexOfFirst { group ->
+            (0 until group.length).any { index ->
+                val format = group.getTrackFormat(index)
+                group.isTrackSelected(index) &&
+                    (format.sampleMimeType == MimeTypes.TEXT_SSA || format.codecs == MimeTypes.TEXT_SSA)
             }
         }
-    }
+        if (selectedIndex < 0) return
 
-    private fun resolveAssRenderType(): AssRenderType = AssRenderType.OVERLAY_CANVAS
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        val shouldPlayWhenReady = player.playWhenReady
+        val refreshedItem = mediaItem.copy(
+            positionMs = position,
+            subtitleTrackKey = tracks[selectedIndex].subtitleKey(player.externalSubtitleIds(), selectedIndex),
+            subtitleDelayMilliseconds = player.playerSpecificSubtitleDelayMilliseconds,
+            subtitleSpeed = player.playerSpecificSubtitleSpeed,
+        )
+        // 原生字幕解码器只在创建时加载字体，重建当前源并保留播放位置和选轨。
+        player.addMediaItem(index + 1, refreshedItem)
+        player.seekTo(index + 1, position)
+        player.playWhenReady = shouldPlayWhenReady
+        player.removeMediaItem(index)
+        pendingRememberedSubtitleSelection = PendingSubtitleSelection(
+            mediaId = mediaItem.mediaId,
+            subtitleKey = tracks[selectedIndex].subtitleKey(player.externalSubtitleIds(), selectedIndex),
+            canFallbackToBest = false,
+        )
+        isMediaItemReady = true
+    }
 }
 
 private fun readFully(stream: InputStream, buffer: ByteArray): Boolean {
@@ -2457,6 +2356,28 @@ private fun readFully(stream: InputStream, buffer: ByteArray): Boolean {
         pos += read
     }
     return true
+}
+
+@OptIn(UnstableApi::class)
+private fun ExoPlayer.activeDirectVideoRenderer(): DirectVideoRenderer? = (0 until rendererCount)
+    .asSequence()
+    .map(::getRenderer)
+    .filterIsInstance<DirectVideoRenderer>()
+    .firstOrNull(DirectVideoRenderer::isDirectOutputActive)
+
+private fun resolveVideoColorTransfer(
+    inputColorTransfer: Int,
+    outputColorTransfer: Int,
+): Int {
+    val validOutput = outputColorTransfer.takeIf { it > 0 }
+    val validInput = inputColorTransfer.takeIf { it > 0 }
+    if (validOutput == C.COLOR_TRANSFER_ST2084 || validOutput == C.COLOR_TRANSFER_HLG) {
+        return validOutput
+    }
+    if (validInput != null && validInput != C.COLOR_TRANSFER_SDR) {
+        return validInput
+    }
+    return validOutput ?: validInput ?: C.INDEX_UNSET
 }
 
 @get:UnstableApi

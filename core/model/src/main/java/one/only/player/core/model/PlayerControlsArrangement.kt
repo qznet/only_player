@@ -11,6 +11,10 @@ enum class PlayerControlSlot {
     HIDDEN,
 }
 
+private val DefaultTopRightControls = listOf(
+    PlayerControl.CAST,
+)
+
 private val DefaultBottomRightControls = listOf(
     PlayerControl.ROTATE,
     PlayerControl.PLAYLIST,
@@ -19,6 +23,7 @@ private val DefaultBottomRightControls = listOf(
 
 private val DefaultMenuControls = listOf(
     PlayerControl.SUBTITLE,
+    PlayerControl.SUBTITLE_STYLE,
     PlayerControl.AUDIO,
     PlayerControl.AUDIO_EQUALIZER,
     PlayerControl.CHAPTERS,
@@ -36,16 +41,18 @@ private val DefaultMenuControls = listOf(
     PlayerControl.SCREENSHOT,
     PlayerControl.BACKGROUND_PLAY,
     PlayerControl.LOOP,
+    PlayerControl.AB_LOOP,
     PlayerControl.SHUFFLE,
 )
 
 // 可编排控件池；返回、上一项、播放、下一项和菜单键位置固定，不参与编排
-val ArrangeablePlayerControls: List<PlayerControl> = DefaultBottomRightControls + DefaultMenuControls
+val ArrangeablePlayerControls: List<PlayerControl> =
+    DefaultTopRightControls + DefaultBottomRightControls + DefaultMenuControls
 
 // 列表顺序即渲染顺序，不在任何列表里的控件按池顺序补到菜单末尾
 @Serializable
 data class PlayerControlsArrangement(
-    val topRight: List<PlayerControl> = emptyList(),
+    val topRight: List<PlayerControl> = DefaultTopRightControls,
     val bottomRight: List<PlayerControl> = DefaultBottomRightControls,
     val menu: List<PlayerControl> = DefaultMenuControls,
     val hidden: Set<PlayerControl> = emptySet(),
@@ -109,6 +116,31 @@ fun PlayerControlsArrangement.withControlShifted(
     val reorderedControls = orderedControls.toMutableList()
     reorderedControls.removeAt(fromIndex)
     reorderedControls.add(toIndex, control)
+    return when (slot) {
+        PlayerControlSlot.TOP_RIGHT -> copy(topRight = reorderedControls)
+        PlayerControlSlot.BOTTOM_RIGHT -> copy(bottomRight = reorderedControls)
+        PlayerControlSlot.MENU -> copy(menu = reorderedControls)
+        PlayerControlSlot.HIDDEN -> this
+    }
+}
+
+// 按目标顺序重排指定槽位；未显示区不排序，非当前槽位项忽略，缺失的现存项按原顺序补回末尾
+fun PlayerControlsArrangement.withControlsReordered(
+    slot: PlayerControlSlot,
+    orderedControls: List<PlayerControl>,
+): PlayerControlsArrangement {
+    if (slot == PlayerControlSlot.HIDDEN) return this
+
+    val currentControls = controlsIn(slot)
+    val currentSet = currentControls.toSet()
+    val reorderedPrefix = orderedControls.asSequence()
+        .filter { it in currentSet }
+        .distinct()
+        .toList()
+    val reorderedSet = reorderedPrefix.toSet()
+    val reorderedControls = reorderedPrefix + currentControls.filterNot { it in reorderedSet }
+    if (reorderedControls == currentControls) return this
+
     return when (slot) {
         PlayerControlSlot.TOP_RIGHT -> copy(topRight = reorderedControls)
         PlayerControlSlot.BOTTOM_RIGHT -> copy(bottomRight = reorderedControls)

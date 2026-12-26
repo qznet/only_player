@@ -28,6 +28,7 @@ import io.github.anilbeesetti.nextlib.mediainfo.MediaInfo
 import io.github.anilbeesetti.nextlib.mediainfo.MediaInfoBuilder
 import io.github.anilbeesetti.nextlib.mediainfo.MediaThumbnailRetriever
 import java.io.FileInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlinx.coroutines.sync.Semaphore
@@ -38,6 +39,7 @@ import one.only.player.core.media.container.MpegTsProgramMapPidFix
 import one.only.player.core.media.container.detectMpegTsProgramMapPidFix
 import one.only.player.core.media.container.patchMpegTsProgramMapPid
 import one.only.player.core.media.container.toMpegTsPidHex
+import one.only.player.feature.player.service.decoder.windows.WindowsMediaThumbnails
 import one.only.player.feature.player.ui.ChapterThumbnailPositionMsExtra
 
 private const val MPEG_TS_PACKET_SIZE_BYTES = 188
@@ -76,7 +78,9 @@ class VideoThumbnailDecoder(
             "application/x-matroska",
             "application/webm",
         )
-        private val mediaInfoSemaphore = Semaphore(1)
+        private val mediaInfoSemaphore = Semaphore(
+            permits = Runtime.getRuntime().availableProcessors().coerceIn(2, 3),
+        )
     }
 
     // 内嵌封面表达作者意图，优先级高于抽帧。
@@ -177,7 +181,7 @@ class VideoThumbnailDecoder(
         return uri.authority == "${options.context.packageName}.documents"
     }
 
-    // 优先使用系统缩略图服务，质量优于 FFmpeg 提取帧
+    // 非 MP4 容器沿用原有的系统预览链路。
     private fun tryLoadSystemThumbnail(): Bitmap? {
         // ContentResolver#loadThumbnail 仅 API 29+，且 NoSuchMethodError 非 Exception，
         // 下面的 catch 兜不住，必须显式版本分流走 FFmpeg 降级
@@ -238,8 +242,14 @@ class VideoThumbnailDecoder(
             }
         }
 
+    private val shouldUseTimedMp4Frames: Boolean
+        get() = mimeType.equals("video/mp4", ignoreCase = true) && !isCloudDocumentSource() && strategy !is ThumbnailStrategy.FrameAtTime
+
     private val diskCacheKey: String
-        get() = videoThumbnailDiskCacheKey(sourceCacheKey, strategy, isCloudDocumentSource())
+        get() {
+            val key = videoThumbnailDiskCacheKey(sourceCacheKey, strategy, isCloudDocumentSource())
+            return if (shouldUseTimedMp4Frames) "$key:mp4TimedFrames=1" else key
+        }
 
     private fun primaryCandidateTimeMs(duration: Long): Long = strategy.primaryTimeMs(duration)
 
@@ -304,20 +314,27 @@ class VideoThumbnailDecoder(
                 mpegTsProgramMapPidFix = mpegTsProgramMapPidFix,
             )?.let { return it }
         } else {
-            tryLoadSystemThumbnail()?.takeUnless { systemBitmap ->
-                val isNearBlackThumbnail = isNearBlackFrame(systemBitmap)
+            val thumbnail = if (shouldUseTimedMp4Frames) {
+                mediaInfoSemaphore.withPermit { tryLoadPlatformThumbnail(shouldSkipArtwork = true) }
+            } else {
+                tryLoadSystemThumbnail()
+            }
+            thumbnail?.takeUnless { bitmap ->
+                val isNearBlackThumbnail = isNearBlackFrame(bitmap)
                 if (isNearBlackThumbnail && mimeType.shouldSniffMpegTsAfterBlackThumbnail()) {
                     mpegTsProgramMapPidFix = detectMpegTsProgramMapPidFix()
                 }
                 val isBlackMpegTsThumbnail = mpegTsProgramMapPidFix != null && isNearBlackThumbnail
                 if (isBlackMpegTsThumbnail) {
-                    logThumbnail { "systemThumbnail skip nearBlack patchedTs key=$key" }
-                    systemBitmap.recycle()
+                    logThumbnail { "thumbnail skip nearBlack patchedTs key=$key" }
+                    bitmap.recycle()
                 }
                 isBlackMpegTsThumbnail
-            }?.let { systemBitmap ->
-                logThumbnail { "systemThumbnail ok strategy=${strategy.logName} key=$key" }
-                val bitmap = writeToDiskCache(systemBitmap)
+            }?.let { frame ->
+                if (!shouldUseTimedMp4Frames) {
+                    logThumbnail { "systemThumbnail ok strategy=${strategy.logName} key=$key" }
+                }
+                val bitmap = writeToDiskCache(frame)
                 return DecodeResult(
                     image = bitmap.toDrawable(options.context.resources).asImage(),
                     isSampled = true,
@@ -336,17 +353,84 @@ class VideoThumbnailDecoder(
             tryDecodeMediaInfoThumbnail(shouldRejectNearBlack = false)?.let { return it }
         }
 
+        if (mimeType.isLargeContainerMimeType()) {
+            val frame = if (isCloudDocumentSource()) {
+                getWindowsMediaThumbnail()
+            } else {
+                mediaInfoSemaphore.withPermit { getWindowsMediaThumbnail() }
+            }
+            if (frame != null) {
+                logThumbnail { "windowsMediaThumbnail ok strategy=${strategy.logName} key=$key" }
+                return DecodeResult(
+                    image = writeToDiskCache(frame).toDrawable(options.context.resources).asImage(),
+                    isSampled = true,
+                )
+            }
+        }
+
         logThumbnail { "decode fail strategy=${strategy.logName} key=$key" }
         throw IllegalStateException("Failed to get video thumbnail for key=$key")
     }
 
-    // 复用 Coil 的描述符；普通列表取缩小后的关键帧，章节预览保留指定时间。
+    private fun getWindowsMediaThumbnail(): Bitmap? {
+        fun decode(descriptor: ParcelFileDescriptor, startOffset: Long, length: Long): Bitmap? {
+            fun frameAt(timeMs: Long, fraction: Float = 0f) = WindowsMediaThumbnails.readFrame(
+                descriptor = descriptor,
+                startOffset = startOffset,
+                length = length,
+                timeMs = timeMs,
+                fraction = fraction,
+                maxSize = MAX_THUMBNAIL_SIZE,
+            )
+
+            return when (strategy) {
+                ThumbnailStrategy.FirstFrame -> frameAt(0L)
+                is ThumbnailStrategy.FrameAtPercentage -> frameAt(-1L, strategy.percentage)
+                is ThumbnailStrategy.FrameAtTime -> frameAt(strategy.timeMs.coerceAtLeast(0L))
+                is ThumbnailStrategy.Hybrid -> {
+                    val first = frameAt(0L)
+                    if (first != null && !isSolidColor(first)) return first
+                    val candidate = frameAt(-1L, strategy.percentage) ?: return first
+                    first?.recycle()
+                    candidate
+                }
+            }
+        }
+
+        val metadata = source.metadata
+        if (metadata is ContentMetadata) {
+            val asset = metadata.assetFileDescriptor
+            return decode(asset.parcelFileDescriptor, asset.startOffset, asset.length)
+        }
+        if (source.fileSystem !== FileSystem.SYSTEM) return null
+        return try {
+            ParcelFileDescriptor.open(source.file().toFile(), ParcelFileDescriptor.MODE_READ_ONLY).use {
+                decode(it, 0L, it.statSize)
+            }
+        } catch (e: IOException) {
+            logThumbnail { "windowsMediaThumbnail failed to open source: ${e.message}" }
+            null
+        }
+    }
+
+    // 本地 MP4 按时间取帧，云端列表用关键帧减少读取量。
     private fun tryLoadPlatformThumbnail(shouldSkipArtwork: Boolean): Bitmap? {
-        val metadata = source.metadata as? ContentMetadata ?: return null
         val retriever = MediaMetadataRetriever()
         val start = System.currentTimeMillis()
         return try {
-            retriever.setDataSource(metadata.assetFileDescriptor.fileDescriptor)
+            val metadata = source.metadata
+            when {
+                metadata is ContentMetadata -> {
+                    val asset = metadata.assetFileDescriptor
+                    if (shouldUseTimedMp4Frames && asset.declaredLength >= 0L) {
+                        retriever.setDataSource(asset.fileDescriptor, asset.startOffset, asset.declaredLength)
+                    } else {
+                        retriever.setDataSource(asset.fileDescriptor)
+                    }
+                }
+                source.fileSystem === FileSystem.SYSTEM -> retriever.setDataSource(source.file().toFile().path)
+                else -> return null
+            }
             if (!shouldSkipArtwork) {
                 retriever.embeddedPicture?.let { data ->
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -364,16 +448,23 @@ class VideoThumbnailDecoder(
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
                 ?: 0L
-            fun frameAt(timeMs: Long): Bitmap? = retriever.getScaledFrameAtTime(
-                timeMs.coerceAtLeast(0L) * 1_000L,
-                if (strategy is ThumbnailStrategy.FrameAtTime) {
-                    MediaMetadataRetriever.OPTION_CLOSEST
-                } else {
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                },
-                MAX_THUMBNAIL_SIZE,
-                MAX_THUMBNAIL_SIZE,
-            )
+            val frameOption = if (shouldUseTimedMp4Frames || strategy is ThumbnailStrategy.FrameAtTime) {
+                MediaMetadataRetriever.OPTION_CLOSEST
+            } else {
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            }
+            val lastTimeMs = if (shouldUseTimedMp4Frames && duration > 0L) duration - 1L else Long.MAX_VALUE
+            fun frameAt(timeMs: Long): Bitmap? {
+                val targetTimeMs = timeMs.coerceIn(0L, lastTimeMs)
+                return retriever.getScaledFrameAtTime(
+                    targetTimeMs * 1_000L,
+                    frameOption,
+                    MAX_THUMBNAIL_SIZE,
+                    MAX_THUMBNAIL_SIZE,
+                ).also {
+                    logThumbnail { "platformThumbnail frame timeMs=$targetTimeMs result=${it != null} key=$diskCacheKey" }
+                }
+            }
             val frame = if (strategy is ThumbnailStrategy.Hybrid) {
                 val firstFrame = frameAt(0L)
                 if (firstFrame == null || isSolidColor(firstFrame)) {
@@ -471,7 +562,12 @@ class VideoThumbnailDecoder(
         var bestScore = 0f
         mpegTsCandidateTimesMs(duration).forEach { timeMs ->
             val frame = runCatching {
-                retriever.getFrameAtTime(timeMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                retriever.getScaledFrameAtTime(
+                    timeMs * 1_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST,
+                    MAX_THUMBNAIL_SIZE,
+                    MAX_THUMBNAIL_SIZE,
+                )
             }.getOrNull()
             val isNearBlack = frame != null && isNearBlackFrame(frame)
             val visibilityScore = frame?.visibilityScore() ?: 0f
@@ -804,16 +900,10 @@ class VideoThumbnailDecoder(
         if (!options.diskCachePolicy.writeEnabled) return inBitmap
         val editor = diskCache.value?.openEditor(diskCacheKey) ?: return inBitmap
         try {
-            editor.data.toFile().outputStream().use { output ->
-                inBitmap.compress(Bitmap.CompressFormat.JPEG, 100, output)
+            editor.data.toFile().outputStream().buffered().use { output ->
+                inBitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
             }
-            editor.commitAndOpenSnapshot()?.use { snapshot ->
-                val outBitmap = snapshot.data.toFile().inputStream().use { input ->
-                    BitmapFactory.decodeStream(input)
-                }
-                inBitmap.recycle()
-                return outBitmap
-            }
+            editor.commit()
         } catch (_: Exception) {
             try {
                 editor.abort()
@@ -861,6 +951,7 @@ private class PatchedMpegTsMediaDataSource(
 
     private val inputStream = FileInputStream(sourceFileDescriptor.fileDescriptor)
     private val channel = inputStream.channel
+    private val scratchPacket = ByteArray(MPEG_TS_PACKET_SIZE_BYTES)
     private var isClosed = false
 
     override fun readAt(
@@ -906,20 +997,30 @@ private class PatchedMpegTsMediaDataSource(
         while (packetStart < readEnd) {
             val packetEnd = packetStart + MPEG_TS_PACKET_SIZE_BYTES
             if (packetEnd > 0L && packetStart < sourceSize) {
-                patchOverlappedPacket(
-                    buffer = buffer,
-                    bufferOffset = bufferOffset,
-                    readStart = readStart,
-                    readEnd = readEnd,
-                    packetStart = packetStart,
-                    packetEnd = packetEnd,
-                )
+                if (packetStart >= readStart && packetEnd <= readEnd) {
+                    // 完整落在当前缓冲区内的 TS 包直接原地修补，避免每 188B 发起一次 pread。
+                    buffer.patchMpegTsProgramMapPid(
+                        bufferOffset = bufferOffset + (packetStart - readStart).toInt(),
+                        readStart = packetStart,
+                        readEnd = packetEnd,
+                        fix = fix,
+                    )
+                } else {
+                    patchBoundaryPacket(
+                        buffer = buffer,
+                        bufferOffset = bufferOffset,
+                        readStart = readStart,
+                        readEnd = readEnd,
+                        packetStart = packetStart,
+                        packetEnd = packetEnd,
+                    )
+                }
             }
             packetStart += MPEG_TS_PACKET_SIZE_BYTES
         }
     }
 
-    private fun patchOverlappedPacket(
+    private fun patchBoundaryPacket(
         buffer: ByteArray,
         bufferOffset: Int,
         readStart: Long,
@@ -927,11 +1028,10 @@ private class PatchedMpegTsMediaDataSource(
         packetStart: Long,
         packetEnd: Long,
     ) {
-        val packet = ByteArray(MPEG_TS_PACKET_SIZE_BYTES)
-        val packetBytesRead = channel.read(ByteBuffer.wrap(packet), packetStart)
+        val packetBytesRead = channel.read(ByteBuffer.wrap(scratchPacket), packetStart)
         if (packetBytesRead != MPEG_TS_PACKET_SIZE_BYTES) return
 
-        packet.patchMpegTsProgramMapPid(
+        scratchPacket.patchMpegTsProgramMapPid(
             bufferOffset = 0,
             readStart = packetStart,
             readEnd = packetEnd,
@@ -943,7 +1043,7 @@ private class PatchedMpegTsMediaDataSource(
         if (copyStart >= copyEnd) return
 
         System.arraycopy(
-            packet,
+            scratchPacket,
             (copyStart - packetStart).toInt(),
             buffer,
             bufferOffset + (copyStart - readStart).toInt(),
@@ -1077,21 +1177,24 @@ private fun isNearBlackFrame(
 ): Boolean {
     val width = bitmap.width
     val height = bitmap.height
-    val gridSize = 40
+    val gridSize = 20
     val stepX = width / gridSize
     val stepY = height / gridSize
 
     if (stepX <= 0 || stepY <= 0) return false
 
+    val rowPixels = IntArray(width)
     var sampleCount = 0
     var nearBlackCount = 0
-    for (x in 0 until gridSize) {
-        for (y in 0 until gridSize) {
+    for (y in 0 until gridSize) {
+        val pixelY = y * stepY + stepY / 2
+        if (pixelY >= height) continue
+        bitmap.getPixels(rowPixels, 0, width, 0, pixelY, width, 1)
+        for (x in 0 until gridSize) {
             val pixelX = x * stepX + stepX / 2
-            val pixelY = y * stepY + stepY / 2
-            if (pixelX >= width || pixelY >= height) continue
+            if (pixelX >= width) continue
 
-            val color = bitmap[pixelX, pixelY]
+            val color = rowPixels[pixelX]
             val r = (color shr 16) and 0xFF
             val g = (color shr 8) and 0xFF
             val b = color and 0xFF
@@ -1108,21 +1211,24 @@ private fun isNearBlackFrame(
 }
 
 private fun Bitmap.visibilityScore(): Float {
-    val gridSize = 40
+    val gridSize = 20
     val stepX = width / gridSize
     val stepY = height / gridSize
     if (stepX <= 0 || stepY <= 0) return 0f
 
+    val rowPixels = IntArray(width)
     var sampleCount = 0
     var luminanceSum = 0f
     var visibleSampleCount = 0
-    for (x in 0 until gridSize) {
-        for (y in 0 until gridSize) {
+    for (y in 0 until gridSize) {
+        val pixelY = y * stepY + stepY / 2
+        if (pixelY >= height) continue
+        getPixels(rowPixels, 0, width, 0, pixelY, width, 1)
+        for (x in 0 until gridSize) {
             val pixelX = x * stepX + stepX / 2
-            val pixelY = y * stepY + stepY / 2
-            if (pixelX >= width || pixelY >= height) continue
+            if (pixelX >= width) continue
 
-            val color = this[pixelX, pixelY]
+            val color = rowPixels[pixelX]
             val r = (color shr 16) and 0xFF
             val g = (color shr 8) and 0xFF
             val b = color and 0xFF

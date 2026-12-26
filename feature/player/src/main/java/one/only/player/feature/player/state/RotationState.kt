@@ -11,37 +11,52 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DisposableEffectResult
 import androidx.compose.runtime.DisposableEffectScope
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.util.Consumer
 import androidx.media3.common.Player
 import androidx.media3.common.listen
 import androidx.media3.common.util.UnstableApi
 import one.only.player.core.model.LastPlayerScreenOrientation
+import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.ScreenOrientation
+import one.only.player.core.model.VideoLandscapeOrientation
 import one.only.player.feature.player.extensions.isPortrait
+import one.only.player.feature.player.extensions.playbackLandscapeOrientation
+import one.only.player.feature.player.extensions.rememberedActivityOrientation
 import one.only.player.feature.player.extensions.toActivityOrientation
 
 @UnstableApi
 @Composable
 fun rememberRotationState(
     player: Player,
-    screenOrientation: ScreenOrientation,
-    shouldRememberScreenOrientation: Boolean,
-    lastScreenOrientation: LastPlayerScreenOrientation?,
+    preferences: PlayerPreferences,
     onLastScreenOrientationChange: (LastPlayerScreenOrientation) -> Unit,
 ): RotationState {
     val activity = LocalActivity.current as ComponentActivity
-    val rotationState = remember(screenOrientation, shouldRememberScreenOrientation, lastScreenOrientation) {
+    val screenOrientation = preferences.playerScreenOrientation
+    val landscapeOrientation = preferences.playbackLandscapeOrientation()
+    val shouldRememberScreenOrientation = preferences.shouldRememberPlayerScreenOrientation
+    val rememberedOrientation = preferences.rememberedActivityOrientation()
+    val lastVideoOrientation = rememberSaveable(screenOrientation) { mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) }
+    val lastVideoMediaId = rememberSaveable(screenOrientation) { mutableStateOf<String?>(null) }
+    val rotationState = remember(activity, screenOrientation, landscapeOrientation, shouldRememberScreenOrientation, rememberedOrientation) {
         RotationState(
             activity = activity,
             screenOrientation = screenOrientation,
+            landscapeOrientation = landscapeOrientation,
             shouldRememberScreenOrientation = shouldRememberScreenOrientation,
-            lastScreenOrientation = lastScreenOrientation,
+            rememberedOrientation = rememberedOrientation,
             onLastScreenOrientationChange = onLastScreenOrientationChange,
+            lastVideoOrientation = lastVideoOrientation,
+            lastVideoMediaId = lastVideoMediaId,
         )
     }
     DisposableEffect(activity, rotationState) {
@@ -55,24 +70,30 @@ fun rememberRotationState(
 class RotationState(
     private val activity: ComponentActivity,
     private val screenOrientation: ScreenOrientation,
+    private val landscapeOrientation: VideoLandscapeOrientation,
     private val shouldRememberScreenOrientation: Boolean,
-    private val lastScreenOrientation: LastPlayerScreenOrientation?,
+    rememberedOrientation: Int?,
     private val onLastScreenOrientationChange: (LastPlayerScreenOrientation) -> Unit,
+    private val lastVideoOrientation: MutableIntState,
+    private val lastVideoMediaId: MutableState<String?>,
 ) {
     var currentRequestedOrientation: Int by mutableIntStateOf(activity.requestedOrientation)
         private set
 
     private var hasSystemIgnoredOrientationRequest = false
+    private var rememberedOrientation = rememberedOrientation
 
     fun rotate() {
         val newOrientation = when (activity.resources.configuration.orientation) {
             Configuration.ORIENTATION_LANDSCAPE -> LastPlayerScreenOrientation.PORTRAIT
             else -> LastPlayerScreenOrientation.LANDSCAPE
         }
-        activity.requestedOrientation = newOrientation.toActivityOrientation()
+        val orientation = newOrientation.toActivityOrientation(landscapeOrientation)
         if (shouldRememberScreenOrientation) {
+            rememberedOrientation = orientation
             onLastScreenOrientationChange(newOrientation)
         }
+        activity.requestedOrientation = orientation
     }
 
     fun handleListeners(disposableEffectScope: DisposableEffectScope): DisposableEffectResult = with(disposableEffectScope) {
@@ -126,13 +147,17 @@ class RotationState(
     }
 
     private fun maybeApplyVideoOrientation(player: Player) {
-        if (hasSystemIgnoredOrientationRequest) return
+        if (hasSystemIgnoredOrientationRequest || rememberedOrientation != null) return
         if (screenOrientation != ScreenOrientation.VIDEO_ORIENTATION) return
         val orientation = getVideoBasedOrientation(player)
-        if (orientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-            Log.d(TAG, "applyOrientation: $orientation")
-            activity.requestedOrientation = orientation
-        }
+        if (orientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) return
+        val mediaId = player.currentMediaItem?.mediaId
+        // 同一视频重建输出时保留手动方向，换片或视频方向变化后才重新应用。
+        if (lastVideoMediaId.value == mediaId && lastVideoOrientation.intValue == orientation) return
+        lastVideoMediaId.value = mediaId
+        lastVideoOrientation.intValue = orientation
+        Log.d(TAG, "applyOrientation: $orientation")
+        activity.requestedOrientation = orientation
     }
 
     private fun setOrientation(player: Player) {
@@ -140,17 +165,11 @@ class RotationState(
         if (hasSystemIgnoredOrientationRequest) return
         if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) return
 
-        activity.requestedOrientation = lastScreenOrientation
-            ?.takeIf { shouldRememberScreenOrientation && screenOrientation != ScreenOrientation.VIDEO_ORIENTATION }
-            ?.toActivityOrientation()
-            ?: when (screenOrientation) {
-                ScreenOrientation.AUTOMATIC -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
-                ScreenOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                ScreenOrientation.LANDSCAPE_REVERSE -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                ScreenOrientation.LANDSCAPE_AUTO -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                ScreenOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                ScreenOrientation.VIDEO_ORIENTATION -> getVideoBasedOrientation(player)
-            }
+        activity.requestedOrientation = rememberedOrientation ?: if (screenOrientation == ScreenOrientation.VIDEO_ORIENTATION) {
+            getVideoBasedOrientation(player)
+        } else {
+            screenOrientation.toActivityOrientation()
+        }
     }
 
     private fun getVideoBasedOrientation(player: Player): Int {
@@ -164,7 +183,7 @@ class RotationState(
         return if (videoSize.isPortrait) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            landscapeOrientation.toActivityOrientation()
         }
     }
 }

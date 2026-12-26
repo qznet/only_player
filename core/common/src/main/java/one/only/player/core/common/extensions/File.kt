@@ -14,9 +14,11 @@ suspend fun File.getSubtitles(): List<File> = withContext(Dispatchers.IO) {
     val parentDir = this@getSubtitles.parentFile ?: return@withContext emptyList()
 
     parentDir.listFiles()
-        ?.filter { it.isFile }
-        ?.filter { it.isSubtitle() }
-        ?.filter { it.name.matchesSubtitleBase(mediaName) }
+        ?.filter { file ->
+            file.isSubtitle() &&
+                file.name.matchesSubtitleBase(mediaName) &&
+                file.isFile
+        }
         .orEmpty()
 }
 
@@ -51,6 +53,8 @@ fun String.getThumbnail(): File? {
 fun File.isSubtitle(): Boolean = extension.isSubtitleExtension()
 
 fun String.isSubtitleExtension(): Boolean = lowercase() in SUBTITLE_EXTENSIONS
+
+fun String.isAudioExtension(): Boolean = lowercase() in AUDIO_EXTENSIONS
 
 fun String.matchesSubtitleBase(videoName: String): Boolean {
     val subtitleBase = substringBeforeLast('.', missingDelimiterValue = this)
@@ -97,8 +101,66 @@ fun File.isInsideNoMediaDirectory(): Boolean {
     return false
 }
 
-fun Iterable<String>.excludeNoMediaPaths(): List<String> = filterNot { path ->
-    path.isInsideNoMediaDirectory()
+fun Iterable<String>.excludeNoMediaPaths(): List<String> {
+    if (this is Collection && isEmpty()) return emptyList()
+    val directoryNoMediaCache = HashMap<String, Boolean>()
+    val result = ArrayList<String>()
+    for (path in this) {
+        if (!isInsideNoMediaDirectoryCached(File(path).parentFile, directoryNoMediaCache)) {
+            result.add(path)
+        }
+    }
+    return result
+}
+
+private fun isInsideNoMediaDirectoryCached(
+    startDirectory: File?,
+    cache: MutableMap<String, Boolean>,
+): Boolean {
+    var currentDirectory = startDirectory
+    val visited = ArrayList<String>(8)
+    while (currentDirectory != null) {
+        val dirPath = currentDirectory.path
+        cache[dirPath]?.let { cached ->
+            for (path in visited) cache[path] = cached
+            return cached
+        }
+        if (!currentDirectory.exists()) {
+            for (path in visited) cache[path] = false
+            return false
+        }
+        visited.add(dirPath)
+        if (File(currentDirectory, ".nomedia").exists()) {
+            for (path in visited) cache[path] = true
+            return true
+        }
+        currentDirectory = currentDirectory.parentFile
+    }
+    for (path in visited) cache[path] = false
+    return false
 }
 
 private val SUBTITLE_EXTENSIONS = setOf("srt", "ssa", "ass", "vtt", "webvtt", "ttml", "smi", "sami")
+
+private val AUDIO_EXTENSIONS = setOf(
+    "aac",
+    "ac3",
+    "amr",
+    "caf",
+    "dts",
+    "eac3",
+    "ec3",
+    "flac",
+    "m4a",
+    "m4b",
+    "mka",
+    "mp2",
+    "mp3",
+    "mpga",
+    "oga",
+    "ogg",
+    "opus",
+    "wav",
+    "webm",
+    "wma",
+)

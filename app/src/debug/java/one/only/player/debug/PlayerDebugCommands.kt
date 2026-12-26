@@ -2,6 +2,7 @@ package one.only.player.debug
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -12,6 +13,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.runBlocking
@@ -19,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.feature.player.PlayerDebugCommandBridge
+import one.only.player.feature.player.extensions.ExternalAudioTrack
 import one.only.player.feature.player.extensions.diagnostics
 import one.only.player.feature.player.extensions.isApproximateSeekEnabled
 import one.only.player.feature.player.extensions.toLogString
@@ -26,9 +29,11 @@ import one.only.player.feature.player.model.VideoChapter
 import one.only.player.feature.player.model.currentChapterIndex
 import one.only.player.feature.player.service.CustomCommands
 import one.only.player.feature.player.service.PlayerService
+import one.only.player.feature.player.service.addAudioTrack
 import one.only.player.feature.player.service.getPlaybackStallMetrics
 import one.only.player.feature.player.service.getVideoChapters
 import one.only.player.feature.player.service.getVideoFormatDebugInfo
+import one.only.player.feature.player.service.removeAudioTrack
 import one.only.player.feature.player.service.setTransientPlaybackSpeed
 
 internal fun Context.runPlayerAction(
@@ -51,6 +56,7 @@ internal fun Context.runPlayerAction(
                     "previous" -> controller.seekToPreviousMediaItem()
                     "seek_to" -> controller.awaitSeekTo(value.requiredLongMillis(EXTRA_VALUE))
                     "seek_by" -> controller.awaitSeekTo((controller.currentPosition + value.requiredLongMillis(EXTRA_VALUE)).coerceAtLeast(0L))
+                    "stress_seek" -> controller.stressSeek(value)
                     "chapter.seek" -> controller.awaitSeekTo(
                         controller.requireVideoChapter(value.requiredInt(EXTRA_VALUE)).startTimeMs,
                     )
@@ -64,6 +70,8 @@ internal fun Context.runPlayerAction(
                     "stop" -> controller.stop()
                     "shuffle" -> controller.shuffleModeEnabled = value.getBoolean(EXTRA_ENABLED, !controller.shuffleModeEnabled)
                     "loop" -> controller.repeatMode = value.optionalRepeatMode() ?: controller.repeatMode.nextRepeatMode()
+                    "audio.add" -> controller.debugAddExternalAudio(value)
+                    "audio.remove" -> controller.debugRemoveExternalAudio(value)
                     else -> error("Unknown player action: $action")
                 }
                 controller.debugStateBundle(
@@ -219,19 +227,65 @@ private suspend fun MediaController.awaitSettledSeek(
 ): Boolean {
     val startedAtMs = SystemClock.elapsedRealtime()
     while (SystemClock.elapsedRealtime() - startedAtMs < SEEK_SETTLE_TIMEOUT_MS) {
+        playerError?.let { error("Seek failed: ${it.errorCodeName} (${it.errorCode}): ${it.message}") }
         val position = currentPosition.safeTime()
         val duration = duration.safeTime().takeIf { it > 0L }
         val targetPosition = duration?.let { targetPositionMs.coerceIn(0L, it) } ?: targetPositionMs.coerceAtLeast(0L)
-        val isPositionReady = if (isApproximateSeekEnabled) {
+        val requestedDistance = kotlin.math.abs(targetPosition - startPositionMs)
+        val remainingDistance = kotlin.math.abs(position - targetPosition)
+        // 短距离跳转的容差必须小于请求距离，避免原地未跳转被判为落稳。
+        val exactTolerance = if (requestedDistance == 0L) SEEK_SETTLE_TOLERANCE_MS else minOf(SEEK_SETTLE_TOLERANCE_MS, requestedDistance / 2)
+        val isExactPositionReady = remainingDistance <= exactTolerance
+        val isApproximatePositionReady = isApproximateSeekEnabled &&
             kotlin.math.abs(position - startPositionMs) > SEEK_SETTLE_TOLERANCE_MS &&
-                kotlin.math.abs(position - targetPosition) <= APPROXIMATE_SEEK_SETTLE_TOLERANCE_MS
-        } else {
-            kotlin.math.abs(position - targetPosition) <= SEEK_SETTLE_TOLERANCE_MS
+            remainingDistance < requestedDistance &&
+            remainingDistance <= APPROXIMATE_SEEK_SETTLE_TOLERANCE_MS
+        val isPositionReady = isExactPositionReady || isApproximatePositionReady
+        val hasSettled = when (playbackState) {
+            Player.STATE_READY -> isPositionReady
+            Player.STATE_ENDED -> duration != null && duration - targetPosition <= exactTolerance && isExactPositionReady
+            else -> false
         }
-        if (isPositionReady && playbackState != Player.STATE_BUFFERING) return true
+        if (hasSettled) return true
         delay(SEEK_SETTLE_POLL_INTERVAL_MS)
     }
     return false
+}
+
+private suspend fun MediaController.stressSeek(extras: Bundle) {
+    val count = extras.getString(EXTRA_VALUE)?.toInt() ?: 100
+    val intervalMs = extras.getString("interval_ms")?.toLong() ?: 120L
+    require(count in 1..1_000 && intervalMs in 1..1_000 && count * intervalMs <= 15_000L)
+    check(awaitMediaReady()) { "Player is not ready for seek" }
+    val mediaId = currentMediaItem?.mediaId
+    val durationMs = duration
+    require(durationMs > 0L && durationMs != C.TIME_UNSET)
+
+    suspend fun setSeekMode(
+        command: CustomCommands,
+        key: String,
+        isEnabled: Boolean,
+    ) {
+        val result = sendCustomCommand(command.sessionCommand, Bundle().apply { putBoolean(key, isEnabled) }).await()
+        check(result.resultCode == SessionResult.RESULT_SUCCESS) { "Seek mode command failed: ${result.resultCode}" }
+    }
+
+    try {
+        setSeekMode(CustomCommands.SET_IS_SCRUBBING_MODE_ENABLED, CustomCommands.IS_SCRUBBING_MODE_ENABLED_KEY, true)
+        setSeekMode(CustomCommands.SET_IS_SEEK_PREVIEW_ENABLED, CustomCommands.IS_SEEK_PREVIEW_ENABLED_KEY, true)
+        repeat(count) { index ->
+            check(currentMediaItem?.mediaId == mediaId) { "Media changed during seek stress" }
+            playerError?.let { error("Seek failed: ${it.errorCodeName}") }
+            val percentage = if (index % 2 == 0) 10 + index % 30 else 60 + index % 30
+            seekTo(durationMs * percentage / 100)
+            delay(intervalMs)
+        }
+    } finally {
+        withContext(NonCancellable) {
+            setSeekMode(CustomCommands.SET_IS_SEEK_PREVIEW_ENABLED, CustomCommands.IS_SEEK_PREVIEW_ENABLED_KEY, false)
+            setSeekMode(CustomCommands.SET_IS_SCRUBBING_MODE_ENABLED, CustomCommands.IS_SCRUBBING_MODE_ENABLED_KEY, false)
+        }
+    }
 }
 
 private suspend fun runLongPressSpeed(
@@ -281,13 +335,14 @@ private suspend fun MediaController.videoFormatBundle(
     val standard = extras.getInt(CustomCommands.VIDEO_COLOR_STANDARD_KEY)
     val range = extras.getInt(CustomCommands.VIDEO_COLOR_RANGE_KEY)
     val isHdr = extras.getBoolean(CustomCommands.IS_VIDEO_HDR_KEY)
+    val isDirectOutput = extras.getBoolean(CustomCommands.IS_DIRECT_VIDEO_OUTPUT_KEY)
     val areEffectsAvailable = extras.getBoolean(CustomCommands.IS_VIDEO_EFFECTS_AVAILABLE_KEY)
     val areEffectsActive = extras.getBoolean(CustomCommands.IS_VIDEO_EFFECTS_ACTIVE_KEY)
     return Bundle(extras).apply {
         putAll(
             debugResult(
                 isOk = true,
-                message = "Video format: decoder=$decoderPriority/$decoderName size=${width}x$height transfer=$transfer standard=$standard range=$range hdr=$isHdr effectsAvailable=$areEffectsAvailable effectsActive=$areEffectsActive",
+                message = "Video format: decoder=$decoderPriority/$decoderName size=${width}x$height transfer=$transfer standard=$standard range=$range hdr=$isHdr directOutput=$isDirectOutput effectsAvailable=$areEffectsAvailable effectsActive=$areEffectsActive",
                 command = command,
                 target = target,
                 value = transfer.toString(),
@@ -330,7 +385,72 @@ private suspend fun MediaController.debugStateBundle(
         stallCount = stallMetrics.count,
         currentStallDurationMs = stallMetrics.currentDurationMs,
         totalStallDurationMs = stallMetrics.totalDurationMs,
-    )
+    ).apply {
+        putInt("queue_size", mediaItemCount)
+        putInt("current_media_index", currentMediaItemIndex)
+        putString("current_media_title", currentMediaItem?.mediaMetadata?.title?.toString())
+        val subtitleTracks = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        val selectedIndex = subtitleTracks.indexOfFirst { it.isSelected }
+        val selectedTrack = subtitleTracks.getOrNull(selectedIndex)
+        putInt("subtitle_track_count", subtitleTracks.size)
+        putInt("selected_subtitle_index", selectedIndex)
+        putString("selected_subtitle_id", selectedTrack?.getTrackFormat(0)?.id)
+        putString("selected_subtitle_label", selectedTrack?.getTrackFormat(0)?.label)
+        val audioTracks = currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+        val selectedAudioIndex = audioTracks.indexOfFirst { it.isSelected }
+        val selectedAudioTrack = audioTracks.getOrNull(selectedAudioIndex)
+        putInt("audio_track_count", audioTracks.size)
+        putInt("selected_audio_index", selectedAudioIndex)
+        putString("selected_audio_id", selectedAudioTrack?.getTrackFormat(0)?.id)
+        putString("selected_audio_label", selectedAudioTrack?.getTrackFormat(0)?.label)
+    }
+}
+
+private suspend fun MediaController.debugAddExternalAudio(value: Bundle) {
+    val rawUri = value.requiredString(EXTRA_VALUE)
+    val uri = if (rawUri.startsWith("/")) Uri.fromFile(java.io.File(rawUri)) else Uri.parse(rawUri)
+    val label = value.getString("label")?.takeIf(String::isNotBlank)
+        ?: uri.lastPathSegment.orEmpty()
+    val mediaId = currentMediaItem?.mediaId ?: error("No active media item")
+    val result = addAudioTrack(uri, label, mediaId).await()
+    check(result.resultCode == SessionResult.RESULT_SUCCESS) { "Add external audio failed: ${result.resultCode}" }
+    val trackId = ExternalAudioTrack.idForUri(uri.toString())
+    val expected = ExternalAudioTrack(trackId, uri.toString(), label)
+    val deadline = SystemClock.elapsedRealtime() + MEDIA_READY_TIMEOUT_MS
+    while (SystemClock.elapsedRealtime() < deadline) {
+        val hasSelected = currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_AUDIO &&
+                group.isSupported &&
+                group.isSelected &&
+                expected.matchesTrackId(group.getTrackFormat(0).id)
+        }
+        if (hasSelected) return
+        delay(SEEK_SETTLE_POLL_INTERVAL_MS)
+    }
+}
+
+private suspend fun MediaController.debugRemoveExternalAudio(value: Bundle) {
+    val rawIdOrUri = value.requiredString(EXTRA_VALUE)
+    val trackId = if (rawIdOrUri.startsWith("/")) {
+        ExternalAudioTrack.idForUri(Uri.fromFile(java.io.File(rawIdOrUri)).toString())
+    } else if (rawIdOrUri.startsWith("ext_audio:")) {
+        rawIdOrUri
+    } else {
+        ExternalAudioTrack.idForUri(rawIdOrUri)
+    }
+    val mediaId = currentMediaItem?.mediaId ?: error("No active media item")
+    val result = removeAudioTrack(trackId, mediaId).await()
+    check(result.resultCode == SessionResult.RESULT_SUCCESS) { "Remove external audio failed: ${result.resultCode}" }
+    val expected = ExternalAudioTrack(trackId, "", "")
+    val deadline = SystemClock.elapsedRealtime() + MEDIA_READY_TIMEOUT_MS
+    while (SystemClock.elapsedRealtime() < deadline) {
+        val stillPresent = currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_AUDIO &&
+                expected.matchesTrackId(group.getTrackFormat(0).id)
+        }
+        if (!stillPresent) return
+        delay(SEEK_SETTLE_POLL_INTERVAL_MS)
+    }
 }
 
 private fun Bundle.optionalRepeatMode(): Int? {

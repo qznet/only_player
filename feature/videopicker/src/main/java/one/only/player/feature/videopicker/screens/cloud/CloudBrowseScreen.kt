@@ -2,8 +2,18 @@ package one.only.player.feature.videopicker.screens.cloud
 
 import android.net.Uri
 import android.provider.DocumentsContract
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -67,9 +79,11 @@ import one.only.player.core.model.resolveQuickSettings
 import one.only.player.core.model.withQuickSettings
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppDialog
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppSmallTopAppBar
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CardItemGap
 import one.only.player.core.ui.components.CardListItem
 import one.only.player.core.ui.components.ListSectionTitle
@@ -79,10 +93,14 @@ import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.plus
 import one.only.player.core.ui.extensions.subtractBottomPadding
 import one.only.player.core.ui.extensions.withBottomFallback
+import one.only.player.core.ui.navigation.MiuixBackHandler
 import one.only.player.feature.videopicker.composables.FolderGridThumbnail
+import one.only.player.feature.videopicker.composables.FolderName
 import one.only.player.feature.videopicker.composables.FolderThumbnail
+import one.only.player.feature.videopicker.composables.LastPlayedPillBadge
 import one.only.player.feature.videopicker.composables.LocalNetworkPermissionMissingScreen
 import one.only.player.feature.videopicker.composables.MediaItemContentPadding
+import one.only.player.feature.videopicker.composables.MediaMessageActionButton
 import one.only.player.feature.videopicker.composables.MediaMessageState
 import one.only.player.feature.videopicker.composables.MediaMetaText
 import one.only.player.feature.videopicker.composables.MediaSectionTitleStartPadding
@@ -92,19 +110,24 @@ import one.only.player.feature.videopicker.composables.PreserveMediaLayoutScroll
 import one.only.player.feature.videopicker.composables.QuickSettingsDialog
 import one.only.player.feature.videopicker.composables.QuickSettingsTarget
 import one.only.player.feature.videopicker.composables.RequestLocalNetworkPermissionIfNeeded
+import one.only.player.feature.videopicker.composables.SINGLE_COLUMN_THUMBNAIL_ASPECT_RATIO
 import one.only.player.feature.videopicker.composables.SelectionCheckIndicator
+import one.only.player.feature.videopicker.composables.SingleColumnCardHorizontalPadding
+import one.only.player.feature.videopicker.composables.SingleColumnCardShape
+import one.only.player.feature.videopicker.composables.SingleColumnCardVerticalPadding
 import one.only.player.feature.videopicker.composables.VideoInfoDialog
-import one.only.player.feature.videopicker.composables.libraryListThumbWidth
+import one.only.player.feature.videopicker.composables.VideoName
+import one.only.player.feature.videopicker.composables.VideoThumbnailWidth
 import one.only.player.feature.videopicker.composables.mediaGridGeometry
+import one.only.player.feature.videopicker.composables.rememberIdleVisibleItemKeys
 import one.only.player.feature.videopicker.composables.rememberLocalNetworkPermissionState
 import one.only.player.feature.videopicker.composables.rememberPullToRefreshTexts
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
+import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -141,6 +164,20 @@ fun CloudBrowseRoute(
         return
     }
 
+    val serverThumbnailIdentity = remember(uiState.server) {
+        uiState.server?.remoteThumbnailCacheIdentity()
+    }
+    val buildFileThumbnailUri = remember(serverThumbnailIdentity, context.packageName, viewModel) {
+        { file: RemoteFile ->
+            val identity = serverThumbnailIdentity ?: return@remember null
+            viewModel.buildFileDocumentId(file)
+                ?.let { documentId ->
+                    DocumentsContract.buildDocumentUri("${context.packageName}.documents", documentId)
+                        .withRemoteThumbnailCacheIdentity(identity)
+                }
+        }
+    }
+
     CloudBrowseScreen(
         uiState = uiState,
         onNavigateUp = onNavigateUp,
@@ -167,14 +204,7 @@ fun CloudBrowseRoute(
                 } ?: return@CloudBrowseScreen
             viewModel.onEvent(CloudBrowseEvent.LoadFileInfo(file, documentUri))
         },
-        buildFileThumbnailUri = { file ->
-            val server = uiState.server ?: return@CloudBrowseScreen null
-            viewModel.buildFileDocumentId(file)
-                ?.let { documentId ->
-                    DocumentsContract.buildDocumentUri("${context.packageName}.documents", documentId)
-                        .withRemoteThumbnailCacheIdentity(server)
-                }
-        },
+        buildFileThumbnailUri = buildFileThumbnailUri,
     )
 }
 
@@ -242,13 +272,8 @@ internal fun CloudBrowseScreen(
         restoredDirectoryPath = uiState.currentPath
     }
 
-    // 出错时直接允许返回上级页面，不再反复重试 PROPFIND
-    BackHandler(enabled = isInSelectionMode) {
+    MiuixBackHandler(enabled = isInSelectionMode) {
         clearSelection()
-    }
-
-    BackHandler(enabled = !isInSelectionMode && !uiState.isAtRoot && !uiState.isError) {
-        onNavigateUp()
     }
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -300,38 +325,40 @@ internal fun CloudBrowseScreen(
                                 tint = MiuixTheme.colorScheme.onBackground,
                             )
                         }
-                        MiuixIconButton(
-                            onClick = { shouldShowSelectionMenu = true },
-                            holdDownState = shouldShowSelectionMenu,
-                            modifier = Modifier.testTag("btn_cloud_selection_actions"),
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.MoreVert,
-                                contentDescription = stringResource(id = R.string.more_actions),
-                                tint = MiuixTheme.colorScheme.onBackground,
+                        Box {
+                            MiuixIconButton(
+                                onClick = { shouldShowSelectionMenu = true },
+                                isHeldDown = shouldShowSelectionMenu,
+                                modifier = Modifier.testTag("btn_cloud_selection_actions"),
+                            ) {
+                                MiuixIcon(
+                                    imageVector = AppIcons.MoreVert,
+                                    contentDescription = stringResource(id = R.string.more_actions),
+                                    tint = MiuixTheme.colorScheme.onBackground,
+                                )
+                            }
+                            val selectedFiles = uiState.files.filter { it.path in selectedFilePaths }
+                            val selectedFile = selectedFiles.singleOrNull()
+                            MenuActionsPopup(
+                                expanded = shouldShowSelectionMenu,
+                                onDismissRequest = { shouldShowSelectionMenu = false },
+                                groups = listOf(
+                                    cloudSelectionActions(
+                                        shouldShowInfoAction = selectedFile?.isDirectory == false,
+                                        onFavoriteAction = {
+                                            if (selectedFiles.isEmpty()) return@cloudSelectionActions
+                                            onEvent(CloudBrowseEvent.AddFavorites(selectedFiles))
+                                            clearSelection()
+                                        },
+                                        onInfoAction = {
+                                            val file = selectedFile?.takeUnless { it.isDirectory } ?: return@cloudSelectionActions
+                                            onFileInfoClick(file)
+                                            clearSelection()
+                                        },
+                                    ),
+                                ),
                             )
                         }
-                        val selectedFiles = uiState.files.filter { it.path in selectedFilePaths }
-                        val selectedFile = selectedFiles.singleOrNull()
-                        MenuActionsPopup(
-                            expanded = shouldShowSelectionMenu,
-                            onDismissRequest = { shouldShowSelectionMenu = false },
-                            groups = listOf(
-                                cloudSelectionActions(
-                                    shouldShowInfoAction = selectedFile?.isDirectory == false,
-                                    onFavoriteAction = {
-                                        if (selectedFiles.isEmpty()) return@cloudSelectionActions
-                                        onEvent(CloudBrowseEvent.AddFavorites(selectedFiles))
-                                        clearSelection()
-                                    },
-                                    onInfoAction = {
-                                        val file = selectedFile?.takeUnless { it.isDirectory } ?: return@cloudSelectionActions
-                                        onFileInfoClick(file)
-                                        clearSelection()
-                                    },
-                                ),
-                            ),
-                        )
                     },
                 )
             } else if (shouldUseLargeTopBar) {
@@ -366,6 +393,7 @@ internal fun CloudBrowseScreen(
             } else {
                 AppSmallTopAppBar(
                     title = serverName,
+                    isTitleStartAligned = true,
                     navigationIcon = {
                         MiuixIconButton(
                             onClick = onNavigateUp,
@@ -416,64 +444,80 @@ internal fun CloudBrowseScreen(
                     topAppBarScrollBehavior = scrollBehavior.takeIf { !isInSelectionMode },
                     refreshTexts = refreshTexts,
                 ) {
-                    when {
-                        uiState.isLoading && uiState.files.isEmpty() -> {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator()
+                    val contentState = when {
+                        (uiState.isLoading || !uiState.hasLoadedDirectory) && !uiState.isError && uiState.files.isEmpty() ->
+                            CloudBrowseContentState.LOADING
+                        uiState.isError -> CloudBrowseContentState.ERROR
+                        uiState.files.isEmpty() -> CloudBrowseContentState.EMPTY
+                        else -> CloudBrowseContentState.CONTENT
+                    }
+                    AnimatedContent(
+                        targetState = contentState,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(durationMillis = 200)) togetherWith
+                                fadeOut(animationSpec = tween(durationMillis = 150))
+                        },
+                        label = "cloud_browse_content",
+                    ) { targetState ->
+                        when (targetState) {
+                            CloudBrowseContentState.LOADING -> {
+                                CloudBrowseLoadingState(
+                                    contentPadding = contentPadding,
+                                    serverName = uiState.server?.let { server ->
+                                        server.name.takeIf { it.isNotBlank() } ?: server.host
+                                    },
+                                )
                             }
-                        }
 
-                        uiState.isError -> {
-                            CloudBrowseMessageState(
-                                contentPadding = contentPadding,
-                                icon = AppIcons.Cloud,
-                                title = stringResource(R.string.connection_failed),
-                                message = uiState.errorMessage,
-                                actionText = stringResource(R.string.retry),
-                                onActionClick = { onEvent(CloudBrowseEvent.Retry) },
-                            )
-                        }
+                            CloudBrowseContentState.ERROR -> {
+                                CloudBrowseMessageState(
+                                    contentPadding = contentPadding,
+                                    icon = AppIcons.Cloud,
+                                    title = stringResource(R.string.connection_failed),
+                                    message = uiState.errorMessage,
+                                    actionText = stringResource(R.string.retry),
+                                    onActionClick = { onEvent(CloudBrowseEvent.Retry) },
+                                )
+                            }
 
-                        uiState.files.isEmpty() -> {
-                            CloudBrowseMessageState(
-                                contentPadding = contentPadding,
-                                icon = AppIcons.Folder,
-                                title = stringResource(R.string.empty_directory),
-                            )
-                        }
+                            CloudBrowseContentState.EMPTY -> {
+                                CloudBrowseMessageState(
+                                    contentPadding = contentPadding,
+                                    icon = AppIcons.Folder,
+                                    title = stringResource(R.string.empty_directory),
+                                )
+                            }
 
-                        else -> {
-                            val mostRecentFilePath = uiState.playbackStates.entries
-                                .maxByOrNull { it.value.lastPlayedTime ?: 0L }
-                                ?.takeIf { (it.value.lastPlayedTime ?: 0L) > 0L }
-                                ?.key
+                            CloudBrowseContentState.CONTENT -> {
+                                val mostRecentFilePath = uiState.playbackStates.entries
+                                    .maxByOrNull { it.value.lastPlayedTime ?: 0L }
+                                    ?.takeIf { (it.value.lastPlayedTime ?: 0L) > 0L }
+                                    ?.key
 
-                            CloudRemoteMediaView(
-                                files = uiState.files,
-                                directoryPath = layoutDirectoryPath,
-                                settings = uiState.preferences.cloudQuickSettings(uiState.server?.id),
-                                shouldMarkLastPlayedMedia = uiState.preferences.shouldMarkLastPlayedMedia,
-                                playbackStates = uiState.playbackStates,
-                                mostRecentFilePath = mostRecentFilePath,
-                                selectedFilePaths = selectedFilePaths,
-                                isInSelectionMode = isInSelectionMode,
-                                lazyGridState = lazyGridState,
-                                contentPadding = contentPadding,
-                                onDirectoryClick = onDirectoryClick,
-                                onFileClick = onFileClick,
-                                buildFileThumbnailUri = buildFileThumbnailUri,
-                                onToggleFileSelection = { file ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                    toggleFileSelection(file)
-                                },
-                                onLongClickFile = { file ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    toggleFileSelection(file)
-                                },
-                            )
+                                CloudRemoteMediaView(
+                                    files = uiState.files,
+                                    directoryPath = layoutDirectoryPath,
+                                    settings = uiState.preferences.cloudQuickSettings(uiState.server?.id),
+                                    shouldMarkLastPlayedMedia = uiState.preferences.shouldMarkLastPlayedMedia,
+                                    playbackStates = uiState.playbackStates,
+                                    mostRecentFilePath = mostRecentFilePath,
+                                    selectedFilePaths = selectedFilePaths,
+                                    isInSelectionMode = isInSelectionMode,
+                                    lazyGridState = lazyGridState,
+                                    contentPadding = contentPadding,
+                                    onDirectoryClick = onDirectoryClick,
+                                    onFileClick = onFileClick,
+                                    buildFileThumbnailUri = buildFileThumbnailUri,
+                                    onToggleFileSelection = { file ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                        toggleFileSelection(file)
+                                    },
+                                    onLongClickFile = { file ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        toggleFileSelection(file)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -531,6 +575,7 @@ private fun CloudRemoteMediaView(
         settings.withQuickSettings(null, settings.resolveQuickSettings(directoryPath))
     }
     PreserveMediaLayoutScroll(directoryPath, layouts, lazyGridState)
+    val idleVisibleKeys by rememberIdleVisibleItemKeys(lazyGridState)
 
     BoxWithConstraints {
         val itemSpacing = CardItemGap
@@ -546,6 +591,8 @@ private fun CloudRemoteMediaView(
             hasFolders = folders.isNotEmpty(),
             hasVideos = videos.isNotEmpty(),
         )
+        val isSingleColumnFolderGrid = layouts.folders.layout.mode == MediaLayoutMode.GRID && geometry.folderColumns == 1
+        val isSingleColumnVideoGrid = layouts.videos.layout.mode == MediaLayoutMode.GRID && geometry.videoColumns == 1
 
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
@@ -557,7 +604,11 @@ private fun CloudRemoteMediaView(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             if (folders.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(
+                    key = "header_cloud_folders",
+                    contentType = "section_header",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
                     ListSectionTitle(
                         text = stringResource(id = R.string.folders) + " (${folders.size})",
                         contentPadding = sectionTitlePadding,
@@ -567,13 +618,16 @@ private fun CloudRemoteMediaView(
             itemsIndexed(
                 items = folders,
                 key = { _, file -> file.path },
+                contentType = { _, _ -> "cloud_folder" },
                 span = { _, _ -> GridItemSpan(geometry.folderSpan) },
             ) { index, file ->
                 RemoteFileItem(
                     file = file,
-                    layoutMode = if (file.isDirectory) layouts.folders.layout.mode else layouts.videos.layout.mode,
+                    layoutMode = layouts.folders.layout.mode,
+                    isSingleColumn = isSingleColumnFolderGrid,
                     settings = displaySettings,
                     thumbnailUri = null,
+                    shouldScrollName = file.path in idleVisibleKeys,
                     shouldMarkLastPlayedMedia = shouldMarkLastPlayedMedia,
                     isRecentlyPlayed = false,
                     hasBeenPlayed = false,
@@ -590,7 +644,11 @@ private fun CloudRemoteMediaView(
             }
 
             if (videos.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(
+                    key = "header_cloud_videos",
+                    contentType = "section_header",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
                     ListSectionTitle(
                         text = stringResource(id = R.string.videos) + " (${videos.size})",
                         contentPadding = sectionTitlePadding,
@@ -600,6 +658,7 @@ private fun CloudRemoteMediaView(
             itemsIndexed(
                 items = videos,
                 key = { _, file -> file.path },
+                contentType = { _, _ -> "cloud_video" },
                 span = { _, _ -> GridItemSpan(geometry.videoSpan) },
             ) { index, file ->
                 val playbackInfo = playbackStates[file.path]
@@ -612,11 +671,15 @@ private fun CloudRemoteMediaView(
                             lazyGridState.layoutInfo.visibleItemsInfo.any { it.key == file.path }
                     }
                 }
+                val thumbnailUri = remember(displaySettings.shouldShowThumbnailField, file.path, buildFileThumbnailUri) {
+                    if (displaySettings.shouldShowThumbnailField) buildFileThumbnailUri(file) else null
+                }
                 RemoteFileItem(
                     file = file,
-                    layoutMode = if (file.isDirectory) layouts.folders.layout.mode else layouts.videos.layout.mode,
+                    layoutMode = layouts.videos.layout.mode,
+                    isSingleColumn = isSingleColumnVideoGrid,
                     settings = displaySettings,
-                    thumbnailUri = if (displaySettings.shouldShowThumbnailField) buildFileThumbnailUri(file) else null,
+                    thumbnailUri = thumbnailUri,
                     canLoadThumbnail = canLoadThumbnail,
                     shouldMarkLastPlayedMedia = shouldMarkLastPlayedMedia,
                     isRecentlyPlayed = isRecentlyPlayed,
@@ -633,6 +696,10 @@ private fun CloudRemoteMediaView(
                 )
             }
         }
+        AppVerticalScrollbar(
+            state = lazyGridState,
+            contentPadding = contentPadding,
+        )
     }
 }
 
@@ -651,7 +718,12 @@ private fun CloudBrowseMessageState(
         contentPadding = contentPadding,
         message = message,
         action = if (!actionText.isNullOrBlank() && onActionClick != null) {
-            { TextButton(text = actionText, onClick = onActionClick) }
+            {
+                MediaMessageActionButton(
+                    text = actionText,
+                    onClick = onActionClick,
+                )
+            }
         } else {
             null
         },
@@ -665,7 +737,9 @@ private fun RemoteFileItem(
     settings: CloudQuickSettings,
     thumbnailUri: Uri?,
     shouldMarkLastPlayedMedia: Boolean,
+    isSingleColumn: Boolean = false,
     canLoadThumbnail: Boolean = false,
+    shouldScrollName: Boolean = false,
     isRecentlyPlayed: Boolean = false,
     hasBeenPlayed: Boolean = false,
     isSelected: Boolean = false,
@@ -673,9 +747,10 @@ private fun RemoteFileItem(
     onLongClick: (() -> Unit)? = null,
 ) {
     androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = CardItemGap / 2)) {
-        when (layoutMode) {
-            MediaLayoutMode.LIST -> RemoteFileListItem(
+        when {
+            layoutMode == MediaLayoutMode.LIST -> RemoteFileListItem(
                 file = file,
+                shouldScrollName = shouldScrollName,
                 settings = settings,
                 thumbnailUri = thumbnailUri,
                 canLoadThumbnail = canLoadThumbnail,
@@ -686,8 +761,22 @@ private fun RemoteFileItem(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            MediaLayoutMode.GRID -> RemoteFileGridItem(
+            isSingleColumn && !file.isDirectory -> RemoteFileSingleColumnCardItem(
                 file = file,
+                shouldScrollName = shouldScrollName,
+                settings = settings,
+                thumbnailUri = thumbnailUri,
+                canLoadThumbnail = canLoadThumbnail,
+                shouldMarkLastPlayedMedia = shouldMarkLastPlayedMedia,
+                isRecentlyPlayed = isRecentlyPlayed,
+                hasBeenPlayed = hasBeenPlayed,
+                isSelected = isSelected,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            else -> RemoteFileGridItem(
+                file = file,
+                shouldScrollName = shouldScrollName,
                 settings = settings,
                 thumbnailUri = thumbnailUri,
                 canLoadThumbnail = canLoadThumbnail,
@@ -705,6 +794,7 @@ private fun RemoteFileItem(
 @Composable
 private fun RemoteFileListItem(
     file: RemoteFile,
+    shouldScrollName: Boolean,
     settings: CloudQuickSettings,
     thumbnailUri: Uri?,
     canLoadThumbnail: Boolean,
@@ -717,7 +807,9 @@ private fun RemoteFileListItem(
 ) {
     val shouldHighlight = isRecentlyPlayed && shouldMarkLastPlayedMedia
     val highlightColor = MiuixTheme.colorScheme.primary
-    val shouldShowSize = !file.isDirectory && settings.shouldShowSizeField && file.size > 0
+    val formattedFileSize = file.size
+        ?.takeIf { !file.isDirectory && settings.shouldShowSizeField }
+        ?.let(::formatFileSize)
     val shouldShowPlayedDot = !file.isDirectory && settings.shouldShowPlayedProgress && hasBeenPlayed
     CardListItem(
         modifier = Modifier.testTag("remote_file_${file.name}"),
@@ -735,7 +827,7 @@ private fun RemoteFileListItem(
                     thumbnailUri = thumbnailUri,
                     shouldShowThumbnail = settings.shouldShowThumbnailField,
                     canLoadThumbnail = canLoadThumbnail,
-                    modifier = Modifier.width(libraryListThumbWidth()),
+                    modifier = Modifier.width(VideoThumbnailWidth),
                 )
             }
         },
@@ -743,12 +835,11 @@ private fun RemoteFileListItem(
             SelectionCheckIndicator(isSelected = isSelected)
         },
         content = {
-            Text(
-                text = file.displayName(settings),
-                maxLines = 2,
-                style = MiuixTheme.textStyles.title4,
+            RemoteFileName(
+                file = file,
+                settings = settings,
+                shouldScroll = shouldScrollName,
                 color = if (shouldHighlight) highlightColor else MiuixTheme.colorScheme.onSurface,
-                overflow = TextOverflow.Ellipsis,
             )
         },
         supportingContent = {
@@ -764,13 +855,13 @@ private fun RemoteFileListItem(
                         overflow = TextOverflow.MiddleEllipsis,
                     )
                 }
-                if (shouldShowSize || shouldShowPlayedDot) {
+                if (formattedFileSize != null || shouldShowPlayedDot) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (shouldShowSize) {
-                            MediaMetaText(parts = listOf(formatFileSize(file.size)))
+                        if (formattedFileSize != null) {
+                            MediaMetaText(parts = listOf(formattedFileSize))
                         }
                         if (shouldShowPlayedDot) {
                             Box(
@@ -786,9 +877,122 @@ private fun RemoteFileListItem(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RemoteFileSingleColumnCardItem(
+    file: RemoteFile,
+    shouldScrollName: Boolean,
+    settings: CloudQuickSettings,
+    thumbnailUri: Uri?,
+    canLoadThumbnail: Boolean,
+    shouldMarkLastPlayedMedia: Boolean,
+    isRecentlyPlayed: Boolean,
+    hasBeenPlayed: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+) {
+    val shouldHighlight = isRecentlyPlayed && shouldMarkLastPlayedMedia
+    val highlightColor = MiuixTheme.colorScheme.primary
+    val formattedFileSize = file.size
+        ?.takeIf { settings.shouldShowSizeField }
+        ?.let(::formatFileSize)
+    val shouldShowPlayedDot = settings.shouldShowPlayedProgress && hasBeenPlayed
+    val interactionSource = remember { MutableInteractionSource() }
+    val borderStroke = if (isSelected) {
+        BorderStroke(1.5.dp, highlightColor)
+    } else {
+        BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.14f))
+    }
+
+    Surface(
+        shape = SingleColumnCardShape,
+        color = MiuixTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = SingleColumnCardHorizontalPadding,
+                vertical = SingleColumnCardVerticalPadding,
+            )
+            .testTag("remote_file_${file.name}")
+            .border(borderStroke, SingleColumnCardShape)
+            .clip(SingleColumnCardShape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                RemoteThumbnailView(
+                    file = file,
+                    thumbnailUri = thumbnailUri,
+                    shouldShowThumbnail = settings.shouldShowThumbnailField,
+                    canLoadThumbnail = canLoadThumbnail,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RectangleShape,
+                    aspectRatio = SINGLE_COLUMN_THUMBNAIL_ASPECT_RATIO,
+                )
+                if (isSelected) {
+                    SelectionCheckIndicator(
+                        isSelected = true,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    RemoteFileName(
+                        file = file,
+                        settings = settings,
+                        shouldScroll = shouldScrollName,
+                        color = if (shouldHighlight) highlightColor else MiuixTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Start,
+                    )
+                    if (formattedFileSize != null || shouldShowPlayedDot) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (formattedFileSize != null) {
+                                MediaMetaText(parts = listOf(formattedFileSize))
+                            }
+                            if (shouldShowPlayedDot) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .background(highlightColor, CircleShape),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (shouldHighlight) {
+                    LastPlayedPillBadge()
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RemoteFileGridItem(
     file: RemoteFile,
+    shouldScrollName: Boolean,
     settings: CloudQuickSettings,
     thumbnailUri: Uri?,
     canLoadThumbnail: Boolean,
@@ -826,14 +1030,14 @@ private fun RemoteFileGridItem(
                         thumbnailUri = thumbnailUri,
                         shouldShowThumbnail = settings.shouldShowThumbnailField,
                         canLoadThumbnail = canLoadThumbnail,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Text(
-                    text = file.displayName(settings),
-                    maxLines = 2,
-                    style = MiuixTheme.textStyles.title4,
+                RemoteFileName(
+                    file = file,
+                    settings = settings,
+                    shouldScroll = shouldScrollName,
                     color = if (shouldHighlight) highlightColor else MiuixTheme.colorScheme.onSurface,
-                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )
                 if (!file.isDirectory && settings.shouldShowPlayedProgress && hasBeenPlayed) {
@@ -849,12 +1053,30 @@ private fun RemoteFileGridItem(
 }
 
 @Composable
+private fun RemoteFileName(
+    file: RemoteFile,
+    settings: CloudQuickSettings,
+    shouldScroll: Boolean,
+    color: Color,
+    textAlign: TextAlign = TextAlign.Start,
+) {
+    val name = file.displayName(settings)
+    if (file.isDirectory) {
+        FolderName(text = name, shouldScroll = shouldScroll, color = color, textAlign = textAlign)
+    } else {
+        VideoName(text = name, color = color, textAlign = textAlign)
+    }
+}
+
+@Composable
 private fun RemoteThumbnailView(
     file: RemoteFile,
     thumbnailUri: Uri?,
     shouldShowThumbnail: Boolean,
     canLoadThumbnail: Boolean,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
+    shape: Shape = RoundedCornerShape(8.dp),
+    aspectRatio: Float = 16f / 10f,
 ) {
     val context = LocalContext.current
     val cacheKey = thumbnailUri?.let(file::remoteThumbnailCacheKey)
@@ -869,10 +1091,10 @@ private fun RemoteThumbnailView(
     }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(MiuixTheme.colorScheme.surfaceContainerHigh)
             .testTag("remote_thumbnail_${thumbnailUri?.scheme ?: "none"}")
-            .aspectRatio(16f / 10f),
+            .aspectRatio(aspectRatio),
     ) {
         if (!shouldShowThumbnail) {
             MiuixIcon(
@@ -902,9 +1124,11 @@ private fun RemoteThumbnailView(
 
 private fun RemoteFile.remoteThumbnailCacheKey(thumbnailUri: Uri): String = "$thumbnailUri#remoteSize=$size#remoteType=$contentType"
 
-private fun Uri.withRemoteThumbnailCacheIdentity(server: RemoteServer): Uri = buildUpon()
-    .appendQueryParameter("remoteKey", server.remoteThumbnailCacheIdentity())
+private fun Uri.withRemoteThumbnailCacheIdentity(cacheIdentity: String): Uri = buildUpon()
+    .appendQueryParameter("remoteKey", cacheIdentity)
     .build()
+
+private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
 private fun RemoteServer.remoteThumbnailCacheIdentity(): String {
     val value = listOf(
@@ -918,7 +1142,13 @@ private fun RemoteServer.remoteThumbnailCacheIdentity(): String {
         proxyPort?.toString().orEmpty(),
     ).joinToString(separator = "\u0000")
     val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-    return bytes.joinToString(separator = "") { byte -> "%02x".format(byte) }
+    val chars = CharArray(bytes.size * 2)
+    for (index in bytes.indices) {
+        val valueByte = bytes[index].toInt() and 0xFF
+        chars[index * 2] = HEX_CHARS[valueByte ushr 4]
+        chars[index * 2 + 1] = HEX_CHARS[valueByte and 0x0F]
+    }
+    return String(chars)
 }
 
 @Composable
@@ -986,6 +1216,46 @@ private fun RemoteFileInfoLoadingDialog(
         confirmButton = null,
         modifier = Modifier.testTag("remote_file_info_loading_dialog"),
     )
+}
+
+private enum class CloudBrowseContentState {
+    LOADING,
+    ERROR,
+    EMPTY,
+    CONTENT,
+}
+
+@Composable
+private fun CloudBrowseLoadingState(
+    contentPadding: PaddingValues,
+    serverName: String?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding)
+            // 与 MediaMessageState 保持相同的底部留白重心，加载切到星轨空态/失败态时不跳动。
+            .padding(
+                start = 28.dp,
+                top = 24.dp,
+                end = 28.dp,
+                bottom = 56.dp,
+            )
+            .testTag("cloud_browse_loading"),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator()
+        Text(
+            text = if (serverName.isNullOrBlank()) {
+                stringResource(R.string.history_connecting_server)
+            } else {
+                stringResource(R.string.history_connecting_server_detail, serverName)
+            },
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
 }
 
 private fun RemoteFile.displayName(settings: CloudQuickSettings): String {

@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -25,8 +26,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppDialog
+import one.only.player.core.ui.components.AppDialogHost
+import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
+import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CancelButton
 import one.only.player.core.ui.components.ClickablePreferenceItem
 import one.only.player.core.ui.components.PageContentTopPadding
@@ -37,7 +41,6 @@ import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.withBottomFallback
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -106,6 +109,7 @@ private fun GeneralPreferencesContent(
     }
 
     val scrollBehavior = MiuixScrollBehavior()
+    val scrollState = rememberScrollState()
 
     AppScaffold(
         topBar = {
@@ -129,73 +133,80 @@ private fun GeneralPreferencesContent(
             )
         },
     ) { innerPadding ->
-        TvInitialFocusColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .verticalScroll(state = rememberScrollState())
-                .padding(innerPadding.withBottomFallback())
-                .padding(top = PageContentTopPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap),
-        ) {
-            val isHideInRecentsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val contentPadding = innerPadding.withBottomFallback()
+        Box(modifier = Modifier.fillMaxSize()) {
+            TvInitialFocusColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .verticalScroll(state = scrollState)
+                    .padding(contentPadding)
+                    .padding(top = PageContentTopPadding)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(SettingsGroupGap),
+            ) {
+                val isHideInRecentsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-            PreferenceGroup {
-                PreferenceSwitch(
-                    modifier = Modifier.testTag("switch_settings_privacy_prevent_screenshots"),
-                    title = stringResource(id = R.string.prevent_screenshots),
-                    description = stringResource(id = R.string.prevent_screenshots_description),
-                    icon = AppIcons.HideSource,
-                    isChecked = uiState.preferences.shouldPreventScreenshots,
-                    onClick = { onEvent(GeneralPreferencesUiEvent.TogglePreventScreenshots) },
-                )
-                if (isHideInRecentsAvailable) {
+                PreferenceGroup {
                     PreferenceSwitch(
-                        modifier = Modifier.testTag("switch_settings_privacy_hide_in_recents"),
-                        title = stringResource(id = R.string.hide_in_recents),
-                        description = stringResource(id = R.string.hide_in_recents_description),
-                        icon = AppIcons.Background,
-                        isChecked = uiState.preferences.shouldHideInRecents,
-                        onClick = { onEvent(GeneralPreferencesUiEvent.ToggleHideInRecents) },
+                        modifier = Modifier.testTag("switch_settings_privacy_prevent_screenshots"),
+                        title = stringResource(id = R.string.prevent_screenshots),
+                        description = stringResource(id = R.string.prevent_screenshots_description),
+                        icon = AppIcons.PreventScreenshot,
+                        isChecked = uiState.preferences.shouldPreventScreenshots,
+                        onClick = { onEvent(GeneralPreferencesUiEvent.TogglePreventScreenshots) },
+                    )
+                    if (isHideInRecentsAvailable) {
+                        PreferenceSwitch(
+                            modifier = Modifier.testTag("switch_settings_privacy_hide_in_recents"),
+                            title = stringResource(id = R.string.hide_in_recents),
+                            description = stringResource(id = R.string.hide_in_recents_description),
+                            icon = AppIcons.Incognito,
+                            isChecked = uiState.preferences.shouldHideInRecents,
+                            onClick = { onEvent(GeneralPreferencesUiEvent.ToggleHideInRecents) },
+                        )
+                    }
+                }
+                PreferenceGroup {
+                    ClickablePreferenceItem(
+                        modifier = Modifier.testTag("item_settings_general_backup_settings"),
+                        title = stringResource(R.string.backup_settings),
+                        description = stringResource(R.string.backup_settings_description),
+                        icon = AppIcons.BackupExport,
+                        onClick = { onEvent(GeneralPreferencesUiEvent.BackupSettings) },
+                    )
+                    ClickablePreferenceItem(
+                        modifier = Modifier.testTag("item_settings_general_restore_settings"),
+                        title = stringResource(R.string.restore_settings),
+                        description = stringResource(R.string.restore_settings_description),
+                        icon = AppIcons.BackupRestore,
+                        onClick = { onEvent(GeneralPreferencesUiEvent.RestoreSettings) },
+                    )
+                }
+                PreferenceGroup {
+                    ClickablePreferenceItem(
+                        modifier = Modifier.testTag("item_settings_general_clear_video_cache"),
+                        title = stringResource(R.string.delete_video_cache),
+                        description = stringResource(R.string.delete_video_cache_description),
+                        icon = AppIcons.DeleteSweep,
+                        onClick = { onEvent(GeneralPreferencesUiEvent.ShowDialog(GeneralPreferencesDialog.ClearVideoCacheDialog)) },
+                    )
+                    ClickablePreferenceItem(
+                        modifier = Modifier.testTag("item_settings_general_reset_settings"),
+                        title = stringResource(R.string.reset_settings),
+                        description = stringResource(R.string.reset_settings_description),
+                        icon = AppIcons.Delete,
+                        onClick = { onEvent(GeneralPreferencesUiEvent.ShowDialog(GeneralPreferencesDialog.ResetSettingsDialog)) },
                     )
                 }
             }
-            PreferenceGroup {
-                ClickablePreferenceItem(
-                    modifier = Modifier.testTag("item_settings_general_backup_settings"),
-                    title = stringResource(R.string.backup_settings),
-                    description = stringResource(R.string.backup_settings_description),
-                    icon = AppIcons.FileOpen,
-                    onClick = { onEvent(GeneralPreferencesUiEvent.BackupSettings) },
-                )
-                ClickablePreferenceItem(
-                    modifier = Modifier.testTag("item_settings_general_restore_settings"),
-                    title = stringResource(R.string.restore_settings),
-                    description = stringResource(R.string.restore_settings_description),
-                    icon = AppIcons.History,
-                    onClick = { onEvent(GeneralPreferencesUiEvent.RestoreSettings) },
-                )
-            }
-            PreferenceGroup {
-                ClickablePreferenceItem(
-                    modifier = Modifier.testTag("item_settings_general_clear_video_cache"),
-                    title = stringResource(R.string.delete_video_cache),
-                    description = stringResource(R.string.delete_video_cache_description),
-                    icon = AppIcons.DeleteSweep,
-                    onClick = { onEvent(GeneralPreferencesUiEvent.ShowDialog(GeneralPreferencesDialog.ClearVideoCacheDialog)) },
-                )
-                ClickablePreferenceItem(
-                    modifier = Modifier.testTag("item_settings_general_reset_settings"),
-                    title = stringResource(R.string.reset_settings),
-                    description = stringResource(R.string.reset_settings_description),
-                    icon = AppIcons.Delete,
-                    onClick = { onEvent(GeneralPreferencesUiEvent.ShowDialog(GeneralPreferencesDialog.ResetSettingsDialog)) },
-                )
-            }
+            AppVerticalScrollbar(
+                state = scrollState,
+                contentPadding = contentPadding,
+            )
         }
 
-        uiState.showDialog?.let { dialog ->
+        AppDialogHost(dialog = uiState.showDialog) { dialog ->
             when (dialog) {
                 GeneralPreferencesDialog.ClearVideoCacheDialog -> {
                     AppDialog(
