@@ -30,7 +30,6 @@ import one.only.player.feature.player.service.decoder.windows.WindowsMediaVideoR
 class NormalizingRenderersFactory internal constructor(
     context: Context,
     private val audioProcessors: Array<AudioProcessor>,
-    private val shouldUseAudioExtensionFallback: Boolean,
     private val audioModeController: AudioModeController,
     private val downmixNarrowRoute: Boolean,
     private val shouldUseWindowsMediaFallback: Boolean,
