@@ -27,6 +27,7 @@ api=$2
 prefix=$3
 case "$abi" in
     arm64-v8a) arch=aarch64; target=aarch64-linux-android ;;
+    armeabi-v7a) arch=arm; target=armv7a-linux-androideabi ;;
     x86_64) arch=x86_64; target=x86_64-linux-android ;;
     *) printf 'Unsupported Windows Media decoder ABI: %s\n' "$abi" >&2; exit 1 ;;
 esac
