@@ -561,6 +561,7 @@ fun BoxScope.FloatingPlayerPanel(
         trailingActions = trailingActions?.let { actions -> { actions() } },
         miniIslandActions = miniIslandActions,
         onDismiss = onDismiss,
+        focusRequester = focusRequester,
         content = { content() },
     )
 }
@@ -579,6 +580,7 @@ fun <T> BoxScope.FloatingPlayerPanel(
     trailingActions: (@Composable (T) -> Unit)? = null,
     miniIslandActions: (@Composable RowScope.() -> Unit)? = null,
     onDismiss: (() -> Unit)? = LocalFloatingPlayerPanelOnDismiss.current,
+    focusRequester: FocusRequester? = null,
     content: @Composable ColumnScope.(T) -> Unit,
 ) {
     val density = LocalDensity.current
