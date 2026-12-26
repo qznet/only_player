@@ -28,14 +28,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import one.only.player.core.common.extensions.filesCollectionUri
-import one.only.player.core.common.extensions.isScopedStorage
 import one.only.player.core.common.Logger
 import one.only.player.core.common.extensions.VIDEO_COLLECTION_URI
 import one.only.player.core.common.extensions.canonicalPathOrSelf
+import one.only.player.core.common.extensions.filesCollectionUri
 import one.only.player.core.common.extensions.getMediaContentUri
 import one.only.player.core.common.extensions.getMediaFileContentUri
 import one.only.player.core.common.extensions.getPath
+import one.only.player.core.common.extensions.isScopedStorage
 import one.only.player.core.common.extensions.updateMedia
 import one.only.player.core.common.hasManageExternalStorageAccess
 import one.only.player.core.media.extensions.MediaStorageVolume

@@ -61,10 +61,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -98,7 +94,6 @@ import one.only.player.core.model.playerControls
 import one.only.player.core.model.slotOf
 import one.only.player.core.ui.R as coreUiR
 import one.only.player.core.ui.components.AppDialog
-import one.only.player.core.ui.components.isTvDevice
 import one.only.player.core.ui.components.AudioEqualizerPanel
 import one.only.player.core.ui.components.AudioEqualizerPresetListContent
 import one.only.player.core.ui.components.SavePresetNameDialog
@@ -124,8 +119,6 @@ import one.only.player.feature.player.service.previewVideoFilters
 import one.only.player.feature.player.service.showCustomPictureInPicture
 import one.only.player.feature.player.state.ControlsVisibilityState
 import one.only.player.feature.player.state.PlaybackParametersState
-import one.only.player.feature.player.state.VerticalGesture
-import one.only.player.feature.player.state.VolumeState
 import one.only.player.feature.player.state.rememberBrightnessState
 import one.only.player.feature.player.state.rememberChaptersState
 import one.only.player.feature.player.state.rememberControlsVisibilityState

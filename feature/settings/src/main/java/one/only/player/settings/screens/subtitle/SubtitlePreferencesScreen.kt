@@ -1,7 +1,5 @@
 package one.only.player.settings.screens.subtitle
 
-import one.only.player.core.ui.components.TvInitialFocusColumn
-
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
@@ -84,6 +82,7 @@ import one.only.player.core.ui.components.SubtitleDirectorySettings
 import one.only.player.core.ui.components.SubtitleSearchSettings
 import one.only.player.core.ui.components.SubtitleSettingsPage
 import one.only.player.core.ui.components.SubtitleStylePolicy
+import one.only.player.core.ui.components.TvInitialFocusColumn
 import one.only.player.core.ui.components.label
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.label

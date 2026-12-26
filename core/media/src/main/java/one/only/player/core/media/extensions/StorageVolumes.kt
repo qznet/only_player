@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
-import android.provider.MediaStore
 import java.io.File
 import one.only.player.core.common.extensions.canonicalPathOrSelf
 import one.only.player.core.model.StoragePath

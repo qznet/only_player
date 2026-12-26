@@ -14,7 +14,6 @@ import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -2000,15 +1999,14 @@ internal class CustomPictureInPictureOverlay(
     }
 
     // maximumWindowMetrics 仅 API 30+，低版本走 Display#getRealSize 降级
-    private fun screenBounds(): Rect =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Rect(windowManager.maximumWindowMetrics.bounds)
-        } else {
-            val point = Point()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealSize(point)
-            Rect(0, 0, point.x, point.y)
-        }
+    private fun screenBounds(): Rect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Rect(windowManager.maximumWindowMetrics.bounds)
+    } else {
+        val point = Point()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealSize(point)
+        Rect(0, 0, point.x, point.y)
+    }
 
     private fun registerConfigurationCallbacks() {
         if (isConfigurationCallbackRegistered) return

@@ -49,8 +49,7 @@ internal class AudioPassthroughGateSink(sink: AudioSink) : ForwardingAudioSink(s
         return true
     }
 
-    private fun refused(format: Format): Boolean =
-        forceDecode && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType)
+    private fun refused(format: Format): Boolean = forceDecode && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType)
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
         isPassthrough = !MimeTypes.AUDIO_RAW.equals(config.format.sampleMimeType)
@@ -76,13 +75,11 @@ internal class AudioPassthroughGateSink(sink: AudioSink) : ForwardingAudioSink(s
      *   the renderer keeps choosing the bitstream and the sink is configured with the encoded
      *   format — which is the passthrough this class exists to prevent.
      */
-    override fun getFormatSupport(format: Format): Int =
-        if (refused(format)) {
-            AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
-        } else {
-            super.getFormatSupport(format)
-        }
+    override fun getFormatSupport(format: Format): Int = if (refused(format)) {
+        AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
+    } else {
+        super.getFormatSupport(format)
+    }
 
-    override fun supportsFormat(format: Format): Boolean =
-        !refused(format) && super.supportsFormat(format)
+    override fun supportsFormat(format: Format): Boolean = !refused(format) && super.supportsFormat(format)
 }

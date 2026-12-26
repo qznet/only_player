@@ -12,10 +12,6 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
-import one.only.player.feature.player.service.audio.AudioModeController
-import one.only.player.feature.player.service.audio.AudioPassthroughGateSink
-import one.only.player.feature.player.service.audio.DownmixAudioProcessor
-import one.only.player.feature.player.service.audio.PcmRoute
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegTextRenderer
@@ -23,6 +19,10 @@ import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import io.github.anilbeesetti.nextlib.media3ext.renderer.NextTextRenderer
 import one.only.player.core.common.extensions.externalSubtitleFontFilesDir
+import one.only.player.feature.player.service.audio.AudioModeController
+import one.only.player.feature.player.service.audio.AudioPassthroughGateSink
+import one.only.player.feature.player.service.audio.DownmixAudioProcessor
+import one.only.player.feature.player.service.audio.PcmRoute
 import one.only.player.feature.player.service.decoder.windows.WindowsMediaAudioRenderer
 import one.only.player.feature.player.service.decoder.windows.WindowsMediaVideoRenderer
 

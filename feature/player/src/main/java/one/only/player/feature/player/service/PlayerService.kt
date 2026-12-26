@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.C
@@ -23,7 +22,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import one.only.player.feature.player.service.audio.AudioModeController
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -138,6 +136,7 @@ import one.only.player.feature.player.model.extractVideoChapters
 import one.only.player.feature.player.model.toBundle
 import one.only.player.feature.player.service.artwork.PlaybackArtworkLoader
 import one.only.player.feature.player.service.audio.AudioEffectsCoordinator
+import one.only.player.feature.player.service.audio.AudioModeController
 import one.only.player.feature.player.service.audio.PendingExternalAudioSelection
 import one.only.player.feature.player.service.audio.handleAddAudioTrackCommand
 import one.only.player.feature.player.service.audio.handleRemoveAudioTrackCommand

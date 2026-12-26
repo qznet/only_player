@@ -28,8 +28,10 @@ internal class DownmixAudioProcessor(
         private const val CENTRE_GAIN = 0.7071f
         private const val SURROUND_GAIN = 0.7071f
         private const val BACK_GAIN = 0.5f
+
         /** Half: a full-scale 5.1 mix sums to ~1.207, so six decibels leaves the limiter room. */
         private const val HEADROOM = 0.5f
+
         /** Where the limiter starts to bend. Below this the mix passes through unchanged. */
         private const val KNEE = 0.75f
 
@@ -41,21 +43,46 @@ internal class DownmixAudioProcessor(
          */
         private fun layoutFor(count: Int): Array<FloatArray>? = when (count) {
             3 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN))
-            4 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f),
-                floatArrayOf(SURROUND_GAIN, 0f), floatArrayOf(0f, SURROUND_GAIN))
-            5 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
-                floatArrayOf(SURROUND_GAIN, 0f), floatArrayOf(0f, SURROUND_GAIN))
-            6 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
+            4 -> arrayOf(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(0f, 1f),
+                floatArrayOf(SURROUND_GAIN, 0f),
+                floatArrayOf(0f, SURROUND_GAIN),
+            )
+            5 -> arrayOf(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(0f, 1f),
+                floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
+                floatArrayOf(SURROUND_GAIN, 0f),
+                floatArrayOf(0f, SURROUND_GAIN),
+            )
+            6 -> arrayOf(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(0f, 1f),
+                floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
                 floatArrayOf(0f, 0f),
-                floatArrayOf(SURROUND_GAIN, 0f), floatArrayOf(0f, SURROUND_GAIN))
-            7 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
+                floatArrayOf(SURROUND_GAIN, 0f),
+                floatArrayOf(0f, SURROUND_GAIN),
+            )
+            7 -> arrayOf(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(0f, 1f),
+                floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
                 floatArrayOf(0f, 0f),
                 floatArrayOf(BACK_GAIN, BACK_GAIN),
-                floatArrayOf(SURROUND_GAIN, 0f), floatArrayOf(0f, SURROUND_GAIN))
-            8 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
+                floatArrayOf(SURROUND_GAIN, 0f),
+                floatArrayOf(0f, SURROUND_GAIN),
+            )
+            8 -> arrayOf(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(0f, 1f),
+                floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
                 floatArrayOf(0f, 0f),
-                floatArrayOf(BACK_GAIN, 0f), floatArrayOf(0f, BACK_GAIN),
-                floatArrayOf(SURROUND_GAIN, 0f), floatArrayOf(0f, SURROUND_GAIN))
+                floatArrayOf(BACK_GAIN, 0f),
+                floatArrayOf(0f, BACK_GAIN),
+                floatArrayOf(SURROUND_GAIN, 0f),
+                floatArrayOf(0f, SURROUND_GAIN),
+            )
             else -> null
         }
 
@@ -85,7 +112,9 @@ internal class DownmixAudioProcessor(
         // Nothing to fold: a bitstream, an already-stereo track, or a route wide enough to carry
         // the channels as they are. An unanswerable route (zero) is folded anyway — the whole point
         // is that the platform's own fold clips.
-        if (!enabled || !pcm || channels <= 2 ||
+        if (!enabled ||
+            !pcm ||
+            channels <= 2 ||
             (routePcmChannels > 0 && routePcmChannels >= channels)
         ) {
             return AudioFormat.NOT_SET
@@ -144,6 +173,5 @@ internal class DownmixAudioProcessor(
     }
 
     /** Full scale is 32768 below zero and 32767 above it; one must be held down a step to fit. */
-    private fun quantize(sample: Float): Short =
-        (sample * 32768f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+    private fun quantize(sample: Float): Short = (sample * 32768f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 }

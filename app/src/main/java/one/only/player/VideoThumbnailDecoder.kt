@@ -8,7 +8,6 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
-import one.only.player.core.common.extensions.videoCollectionUri
 import android.provider.OpenableColumns
 import android.util.Size
 import androidx.core.graphics.drawable.toDrawable
@@ -35,6 +34,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okio.FileSystem
 import one.only.player.core.common.Logger
+import one.only.player.core.common.extensions.videoCollectionUri
 import one.only.player.core.media.container.MpegTsProgramMapPidFix
 import one.only.player.core.media.container.detectMpegTsProgramMapPidFix
 import one.only.player.core.media.container.patchMpegTsProgramMapPid

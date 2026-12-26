@@ -29,9 +29,11 @@ internal class AudioModeController(
 
     private companion object {
         private const val TAG = "AudioMode"
+
         /** Hard crossings come in pairs when a rate steps back and forth through 1x. */
         private const val MIN_INTERVAL_MS = 1200L
         private const val VERIFY_DELAY_MS = 700L
+
         /** Long enough for a rebuild to report back; past it the latch is presumed lost. */
         private const val LATCH_TIMEOUT_MS = 2100L
         private const val MAX_RETRIES = 2
