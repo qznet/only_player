@@ -3,6 +3,7 @@ package one.only.player
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -442,7 +443,9 @@ class MainActivity : AppCompatActivity() {
             shouldUseDarkIcons = surfaceColor.luminance() > 0.5f,
         )
 
-        val shouldShowAllFilesAccessDialog = hasFinishedStoragePrompt &&
+        // API < 30 没有"所有文件访问"特殊授权页，权限提示由 storagePermissionState 负责
+        val shouldShowAllFilesAccessDialog = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            hasFinishedStoragePrompt &&
             !hasAllFilesAccess &&
             !hasDismissedAllFilesAccessDialog
         AppDialogHost(dialog = Unit.takeIf { shouldShowAllFilesAccessDialog }) {

@@ -10,6 +10,7 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import one.only.player.core.common.AppThemeModeManager
 import one.only.player.core.common.Logger
+import one.only.player.core.common.initializeStorageAccess
 import one.only.player.core.common.PredictiveBackSupport
 import one.only.player.core.data.mcp.LocalMcpServerManager
 import one.only.player.crash.CRASH_PROCESS_SUFFIX
@@ -30,6 +31,7 @@ class OnlyPlayerApplication :
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
+        initializeStorageAccess(this)
         if (Application.getProcessName().endsWith(CRASH_PROCESS_SUFFIX)) return
         Thread.setDefaultUncaughtExceptionHandler(GlobalExceptionHandler(this))
         StartupRecovery.begin(this, StartupStage.APPLICATION)

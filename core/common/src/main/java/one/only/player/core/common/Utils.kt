@@ -32,9 +32,27 @@ fun hasLocalNetworkPermission(context: Context): Boolean {
         PackageManager.PERMISSION_GRANTED
 }
 
-// API < 30 无 MANAGE_EXTERNAL_STORAGE 概念，传统存储下读写权限即全量访问，
-// 必须返回 true，否则 UI 会误显示"授权所有文件"入口，点击后在低版本直接崩
-fun hasManageExternalStorageAccess(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+private var storageAccessAppContext: Context? = null
+
+/** 在 Application 初始化时注入全局上下文，供无 Context 参数的权限判断使用。 */
+fun initializeStorageAccess(context: Context) {
+    storageAccessAppContext = context.applicationContext
+}
+
+fun hasStorageReadPermission(): Boolean {
+    val context = storageAccessAppContext ?: return false
+    return ContextCompat.checkSelfPermission(context, storagePermission) == PackageManager.PERMISSION_GRANTED
+}
+
+// API < 30 无 MANAGE_EXTERNAL_STORAGE 概念，传统存储下 READ_EXTERNAL_STORAGE
+// 即代表全量共享存储访问；但该权限是运行时权限，未授予时绝不能返回 true，
+// 否则会在权限弹窗之前启动 MediaStore 同步并抛出 SecurityException。
+fun hasManageExternalStorageAccess(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        hasStorageReadPermission()
+    }
 
 fun createManageExternalStorageAccessIntent(context: Context): Intent {
     // API < 30 没有"所有文件访问"设置页，回退到应用详情页（始终可解析，不会 ActivityNotFoundException）

@@ -344,7 +344,15 @@ class LocalMediaSynchronizer @Inject constructor(
                 changes.trySend(uri)
             }
         }
-        context.contentResolver.registerContentObserver(VIDEO_COLLECTION_URI, true, observer)
+        runCatching {
+            context.contentResolver.registerContentObserver(VIDEO_COLLECTION_URI, true, observer)
+        }.onFailure { throwable ->
+            if (throwable is SecurityException) {
+                Logger.error(TAG, "MediaStore observer denied: ${throwable.message}", shouldWriteToFile = false)
+                return
+            }
+            throw throwable
+        }
         try {
             while (true) {
                 syncAutomaticMediaChanges(changes.awaitChangeBatch())
@@ -1141,13 +1149,20 @@ class LocalMediaSynchronizer @Inject constructor(
         sortOrder: String?,
     ): List<MediaVideo> {
         val mediaVideos = mutableListOf<MediaVideo>()
-        context.contentResolver.query(
-            VIDEO_COLLECTION_URI,
-            VIDEO_PROJECTION,
-            selection,
-            selectionArgs,
-            sortOrder,
-        )?.use { cursor ->
+        val cursor = try {
+            context.contentResolver.query(
+                VIDEO_COLLECTION_URI,
+                VIDEO_PROJECTION,
+                selection,
+                selectionArgs,
+                sortOrder,
+            )
+        } catch (e: SecurityException) {
+            // 权限尚未授予或运行中 revoked 时不让后台同步线程崩溃
+            Logger.error(TAG, "MediaStore query denied: ${e.message}", shouldWriteToFile = false)
+            return mediaVideos
+        }
+        cursor?.use {
             val idColumn = cursor.getColumnIndex(MediaStore.Video.Media._ID)
             val dataColumn = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
             val durationColumn = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
