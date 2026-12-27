@@ -47,12 +47,11 @@ fun hasStorageReadPermission(): Boolean {
 // API < 30 无 MANAGE_EXTERNAL_STORAGE 概念，传统存储下 READ_EXTERNAL_STORAGE
 // 即代表全量共享存储访问；但该权限是运行时权限，未授予时绝不能返回 true，
 // 否则会在权限弹窗之前启动 MediaStore 同步并抛出 SecurityException。
-fun hasManageExternalStorageAccess(): Boolean =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        hasStorageReadPermission()
-    }
+fun hasManageExternalStorageAccess(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    Environment.isExternalStorageManager()
+} else {
+    hasStorageReadPermission()
+}
 
 fun createManageExternalStorageAccessIntent(context: Context): Intent {
     // API < 30 没有"所有文件访问"设置页，回退到应用详情页（始终可解析，不会 ActivityNotFoundException）

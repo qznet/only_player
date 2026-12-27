@@ -10,8 +10,8 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import one.only.player.core.common.AppThemeModeManager
 import one.only.player.core.common.Logger
-import one.only.player.core.common.initializeStorageAccess
 import one.only.player.core.common.PredictiveBackSupport
+import one.only.player.core.common.initializeStorageAccess
 import one.only.player.core.data.mcp.LocalMcpServerManager
 import one.only.player.crash.CRASH_PROCESS_SUFFIX
 import one.only.player.crash.GlobalExceptionHandler
