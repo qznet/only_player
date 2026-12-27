@@ -2,6 +2,7 @@ package one.only.player.feature.player
 
 import android.content.Context
 import android.content.res.Configuration
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -136,8 +137,6 @@ import one.only.player.feature.player.state.rememberTracksState
 import one.only.player.feature.player.state.rememberVideoZoomAndContentScaleState
 import one.only.player.feature.player.state.rememberVolumeAndBrightnessGestureState
 import one.only.player.feature.player.state.rememberVolumeState
-import one.only.player.feature.player.state.seekAmountFormatted
-import one.only.player.feature.player.state.seekToPositionFormated
 import one.only.player.feature.player.ui.AddSubtitleContent
 import one.only.player.feature.player.ui.AudioTrackSelectorContent
 import one.only.player.feature.player.ui.CastPanelContent
@@ -160,6 +159,7 @@ import one.only.player.feature.player.ui.PlaybackMarksContent
 import one.only.player.feature.player.ui.PlaybackSpeedSelectorContent
 import one.only.player.feature.player.ui.PlayerControlsView
 import one.only.player.feature.player.ui.PlaylistContent
+import one.only.player.feature.player.ui.SeekGestureIndicator
 import one.only.player.feature.player.ui.ShuffleModeSelectorContent
 import one.only.player.feature.player.ui.SleepTimerSelectorContent
 import one.only.player.feature.player.ui.SubtitleConfiguration
@@ -526,7 +526,7 @@ internal fun MediaPlayerScreen(
     val latestShouldRememberVolume by rememberUpdatedState(playerPreferences.shouldRememberPlayerVolume)
     DisposableEffect(brightnessState, volumeState) {
         onDispose {
-            // 销毁时直接读取最新状态对象，避免同帧手势未重组导致写回旧值。
+            // 销毁时直接读取最新状态对象，同帧手势未重组时写回的也是最新值。
             val finalBrightness = brightnessState.currentBrightness
             if (latestShouldRememberBrightness && lastSavedBrightness != finalBrightness) {
                 lastSavedBrightness = finalBrightness
@@ -558,6 +558,7 @@ internal fun MediaPlayerScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    val isTv = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
     val shouldShowPlayerTitle = !isPortrait
     val cornerControlsCapacity = playerCornerControlsCapacity(
         isPortrait = isPortrait,
@@ -971,6 +972,10 @@ internal fun MediaPlayerScreen(
         )
     }
     val keyboardEventHandler: (KeyEvent) -> Boolean = keyboardHandler@{ event ->
+        // 系统返回键与返回手势统一交给 BackHandler，遥控器方向键设备保留按键处理。
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && !event.isFromSource(InputDevice.SOURCE_DPAD)) {
+            return@keyboardHandler false
+        }
         if (event.action == KeyEvent.ACTION_DOWN && isRemoteOrKeyboardNavKey(event.keyCode)) {
             inputHintsState.markKeyboardOrRemoteActive()
         }
@@ -1386,6 +1391,7 @@ internal fun MediaPlayerScreen(
             menuRouteStack.isNotEmpty() ||
                 shouldShowCenteredControls ||
                 castState.phase != CastPhase.IDLE ||
+                seekGestureState.seekAmount != null ||
                 (abLoopState.isActive && controlsVisibilityState.isControlsVisible) ||
                 abLoopState.feedback != null
             )
@@ -1657,7 +1663,16 @@ internal fun MediaPlayerScreen(
                                 )
                             }
                             when {
-                                seekGestureState.seekAmount != null -> InfoView(info = "${seekGestureState.seekAmountFormatted}\n[${seekGestureState.seekToPositionFormated}]")
+                                seekGestureState.seekAmount != null -> {
+                                    val seekAmountMs = seekGestureState.seekAmount ?: 0L
+                                    val targetPositionMs = seekGestureState.pendingSeekPosition
+                                        ?: ((seekGestureState.seekStartPosition ?: 0L) + seekAmountMs)
+                                    SeekGestureIndicator(
+                                        seekAmountMs = seekAmountMs,
+                                        targetPositionMs = targetPositionMs,
+                                        durationMs = mediaPresentationState.duration,
+                                    )
+                                }
 
                                 videoZoomAndContentScaleState.isZooming -> InfoView(info = "${(videoZoomAndContentScaleState.zoom * 100).toInt()}%")
 
@@ -2215,7 +2230,7 @@ internal fun MediaPlayerScreen(
             isSubtitlePreviewing -> isSubtitlePreviewing = false
             menuRouteStack.size > 1 -> popMenuRoute()
             menuRouteStack.isNotEmpty() -> dismissOverlay()
-            controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked ->
+            isTv && controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked ->
                 controlsVisibilityState.hideControls()
             else -> onBackClick()
         }
