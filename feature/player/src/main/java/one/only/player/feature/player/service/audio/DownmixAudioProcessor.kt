@@ -32,8 +32,10 @@ internal class DownmixAudioProcessor(
         /** LFE (the .1) has no direction: split it evenly into left and right (AC3 stereo downmix). */
         private const val LFE_GAIN = 0.5f
 
-        /** Half: with LFE a full-scale 5.1 side sums to ~1.457, so six decibels leaves the limiter room. */
-        private const val HEADROOM = 0.5f
+        // No overall attenuation: the matrix matches mpvEx-TV's 2.0 pan level for level
+        // (FL/FR 1.0, C/S 0.7071, LFE 0.5). A full-scale 5.1 side sums to 1 + 0.7071 + 0.7071 + 0.5
+        // = 2.914; anything above [KNEE] is bent smoothly towards 1.0 by the limiter. An overall
+        // -6 dB trim made the fold sound thin and quiet next to the 1x passthrough.
 
         /** Where the limiter starts to bend. Below this the mix passes through unchanged. */
         private const val KNEE = 0.75f
@@ -43,8 +45,8 @@ internal class DownmixAudioProcessor(
          * channel-mask order, so these are the layouts those counts name:
          * FL FR FC LFE BL BR SL SR. The LFE goes into both sides at [LFE_GAIN]: 1x passes the
          * discrete 5.1 to the receiver (its LFE is handled there), but once the app folds to 2ch
-         * itself, dropping the LFE would make explosions and drums sound thin. The limiter and
-         * [HEADROOM] absorb the extra peak.
+         * itself, dropping the LFE would make explosions and drums sound thin. The limiter
+         * absorbs the extra peak.
          */
         private fun layoutFor(count: Int): Array<FloatArray>? = when (count) {
             3 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN))
@@ -151,8 +153,8 @@ internal class DownmixAudioProcessor(
                 if (gain[0] != 0f) left += sample * gain[0]
                 if (gain[1] != 0f) right += sample * gain[1]
             }
-            val l = bend(left * HEADROOM)
-            val r = bend(right * HEADROOM)
+            val l = bend(left)
+            val r = bend(right)
             if (floats) {
                 out.putFloat(l)
                 out.putFloat(r)
