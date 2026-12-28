@@ -18,10 +18,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onFirstVisible
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,6 +45,7 @@ import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CardItemGap
 import one.only.player.core.ui.components.ListSectionTitle
+import one.only.player.core.ui.components.isTvDevice
 import one.only.player.core.ui.extensions.subtractBottomPadding
 import one.only.player.feature.videopicker.state.SelectionManager
 import one.only.player.feature.videopicker.state.rememberSelectionManager
@@ -65,6 +69,15 @@ fun MediaView(
     onVideoLoaded: (Uri) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val isTv = isTvDevice()
+    val firstItemFocusRequester = remember { FocusRequester() }
+    // 电视上进入文件列表时把焦点直接落到第一个条目，避免焦点停在底栏或内容容器上，
+    // 让遥控器上下键从第一项开始遍历，CardListItem 的 tvFocusRing 负责反显高亮。
+    LaunchedEffect(isTv, rootFolder.path) {
+        if (!isTv) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { firstItemFocusRequester.requestFocus() }
+    }
     val layouts = remember(preferences, layoutDirectory) {
         preferences.resolveMediaLayouts(layoutDirectory)
     }
@@ -137,6 +150,9 @@ fun MediaView(
                     isRecentlyPlayedFolder = rootFolder.isRecentlyPlayedVideo(folder.recentlyPlayedVideo),
                     preferences = displayPreferences,
                     isSelected = isFolderSelected,
+                    focusRequester = firstItemFocusRequester.takeIf {
+                        isTv && index == 0 && rootFolder.folderList.isNotEmpty()
+                    },
                     onClick = {
                         if (selectionManager.isInSelectionMode) {
                             haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
@@ -193,6 +209,9 @@ fun MediaView(
                     preferences = displayPreferences,
                     isRecentlyPlayedVideo = rootFolder.isRecentlyPlayedVideo(video),
                     isSelected = isVideoSelected,
+                    focusRequester = firstItemFocusRequester.takeIf {
+                        isTv && index == 0 && rootFolder.folderList.isEmpty()
+                    },
                     onClick = {
                         if (selectionManager.isInSelectionMode) {
                             haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)

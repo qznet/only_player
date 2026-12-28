@@ -1,6 +1,7 @@
 package one.only.player.feature.player.service.decoder
 
 import android.media.MediaFormat
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -59,11 +60,20 @@ internal class DirectVideoRenderer(
         outputMediaFormat: MediaFormat?,
     ) {
         super.onOutputFormatChanged(format, outputMediaFormat)
-        // 记录 MediaCodec 实际输出的 transfer，容器缺失色彩标签时 Surface 色彩空间仍按实测值处理
-        outputColorTransfer = outputMediaFormat?.getInteger(
-            MediaFormat.KEY_COLOR_TRANSFER,
-            Format.NO_VALUE,
-        ) ?: Format.NO_VALUE
+        // 记录 MediaCodec 实际输出的 transfer，容器缺失色彩标签时 Surface 色彩空间仍按实测值处理。
+        // getInteger(String, int) 为 API 29 新增，API 28 必须走 containsKey + getInteger(String)，
+        // 否则首帧输出即抛 NoSuchMethodError 导致播放崩溃白屏。
+        outputColorTransfer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            outputMediaFormat?.getInteger(
+                MediaFormat.KEY_COLOR_TRANSFER,
+                Format.NO_VALUE,
+            ) ?: Format.NO_VALUE
+        } else if (outputMediaFormat?.containsKey(MediaFormat.KEY_COLOR_TRANSFER) == true) {
+            @Suppress("DEPRECATION")
+            outputMediaFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+        } else {
+            Format.NO_VALUE
+        }
     }
 
     override fun supportsFormat(
