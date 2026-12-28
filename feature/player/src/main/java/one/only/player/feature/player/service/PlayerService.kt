@@ -146,10 +146,10 @@ import one.only.player.feature.player.service.audio.selectPendingExternalAudioIf
 import one.only.player.feature.player.service.audio.toAudioEqualizerSettings
 import one.only.player.feature.player.service.audio.toPlaybackAudioAttributes
 import one.only.player.feature.player.service.decoder.DirectVideoRenderer
-import one.only.player.feature.player.service.decoder.TvAwareMediaCodecSelector
-import one.only.player.feature.player.service.decoder.isTelevision
 import one.only.player.feature.player.service.decoder.NormalizingRenderersFactory
+import one.only.player.feature.player.service.decoder.TvAwareMediaCodecSelector
 import one.only.player.feature.player.service.decoder.extensionRendererMode
+import one.only.player.feature.player.service.decoder.isTelevision
 import one.only.player.feature.player.service.decoder.logName
 import one.only.player.feature.player.service.decoder.shouldEnableDecoderFallback
 import one.only.player.feature.player.service.decoder.shouldRetryWithSoftwareDecoder
