@@ -26,6 +26,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -145,7 +146,8 @@ import one.only.player.feature.player.service.audio.selectPendingExternalAudioIf
 import one.only.player.feature.player.service.audio.toAudioEqualizerSettings
 import one.only.player.feature.player.service.audio.toPlaybackAudioAttributes
 import one.only.player.feature.player.service.decoder.DirectVideoRenderer
-import one.only.player.feature.player.service.decoder.DolbyPreferringMediaCodecSelector
+import one.only.player.feature.player.service.decoder.TvAwareMediaCodecSelector
+import one.only.player.feature.player.service.decoder.isTelevision
 import one.only.player.feature.player.service.decoder.NormalizingRenderersFactory
 import one.only.player.feature.player.service.decoder.extensionRendererMode
 import one.only.player.feature.player.service.decoder.logName
@@ -1763,9 +1765,21 @@ class PlayerService : MediaSessionService() {
     ): ExoPlayer {
         activeDecoderPriority = decoderPriority
         videoEffectsCoordinator.setDecoderPriority(decoderPriority)
-        val extensionRendererMode = decoderPriority.extensionRendererMode()
-        val shouldEnableDecoderFallback = decoderPriority.shouldEnableDecoderFallback()
         val preferences = playerPreferences
+        // 动态透传必须有 FfmpegAudioRenderer 兜底：DEVICE_ONLY 档位把扩展渲染器关成 OFF，
+        // 闸门一旦拒绝直通就没有渲染器可用（静音 / 不支持格式）。ON 只是「有就用」，
+        // 扩展渲染器排在核心之后，不会抢能硬解的轨道。
+        val dynamicPassthrough = preferences.isAudioPassthroughEnabled &&
+            preferences.isPassthroughAtNormalSpeedOnly
+        val extensionRendererMode = if (dynamicPassthrough) {
+            maxOf(
+                decoderPriority.extensionRendererMode(),
+                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            )
+        } else {
+            decoderPriority.extensionRendererMode()
+        }
+        val shouldEnableDecoderFallback = decoderPriority.shouldEnableDecoderFallback()
         serviceScope.launch(ioDispatcher) {
             val spatializer = DolbyAudioCapabilities.spatializerStatus(applicationContext)
             val oemDolby = DolbyAudioCapabilities.oemDolbyProcessing(applicationContext)
@@ -1781,7 +1795,7 @@ class PlayerService : MediaSessionService() {
             downmixNarrowRoute = preferences.isDownmixNarrowRouteEnabled,
             shouldUseWindowsMediaFallback = decoderPriority != DecoderPriority.DEVICE_ONLY,
         )
-            .setMediaCodecSelector(DolbyPreferringMediaCodecSelector)
+            .setMediaCodecSelector(TvAwareMediaCodecSelector(isTelevision(applicationContext)))
             .setEnableDecoderFallback(shouldEnableDecoderFallback)
             .setExtensionRendererMode(extensionRendererMode)
 

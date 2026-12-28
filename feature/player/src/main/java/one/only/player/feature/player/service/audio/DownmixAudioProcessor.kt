@@ -29,7 +29,10 @@ internal class DownmixAudioProcessor(
         private const val SURROUND_GAIN = 0.7071f
         private const val BACK_GAIN = 0.5f
 
-        /** Half: a full-scale 5.1 mix sums to ~1.207, so six decibels leaves the limiter room. */
+        /** LFE (the .1) has no direction: split it evenly into left and right (AC3 stereo downmix). */
+        private const val LFE_GAIN = 0.5f
+
+        /** Half: with LFE a full-scale 5.1 side sums to ~1.457, so six decibels leaves the limiter room. */
         private const val HEADROOM = 0.5f
 
         /** Where the limiter starts to bend. Below this the mix passes through unchanged. */
@@ -38,8 +41,10 @@ internal class DownmixAudioProcessor(
         /**
          * Per input channel, what it adds to left and right. Media3 delivers samples in ascending
          * channel-mask order, so these are the layouts those counts name:
-         * FL FR FC LFE BL BR SL SR. The LFE gets no row: folding it in would cost more headroom
-         * than the rest of the mix together.
+         * FL FR FC LFE BL BR SL SR. The LFE goes into both sides at [LFE_GAIN]: 1x passes the
+         * discrete 5.1 to the receiver (its LFE is handled there), but once the app folds to 2ch
+         * itself, dropping the LFE would make explosions and drums sound thin. The limiter and
+         * [HEADROOM] absorb the extra peak.
          */
         private fun layoutFor(count: Int): Array<FloatArray>? = when (count) {
             3 -> arrayOf(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f), floatArrayOf(CENTRE_GAIN, CENTRE_GAIN))
@@ -60,7 +65,7 @@ internal class DownmixAudioProcessor(
                 floatArrayOf(1f, 0f),
                 floatArrayOf(0f, 1f),
                 floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
-                floatArrayOf(0f, 0f),
+                floatArrayOf(LFE_GAIN, LFE_GAIN),
                 floatArrayOf(SURROUND_GAIN, 0f),
                 floatArrayOf(0f, SURROUND_GAIN),
             )
@@ -68,7 +73,7 @@ internal class DownmixAudioProcessor(
                 floatArrayOf(1f, 0f),
                 floatArrayOf(0f, 1f),
                 floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
-                floatArrayOf(0f, 0f),
+                floatArrayOf(LFE_GAIN, LFE_GAIN),
                 floatArrayOf(BACK_GAIN, BACK_GAIN),
                 floatArrayOf(SURROUND_GAIN, 0f),
                 floatArrayOf(0f, SURROUND_GAIN),
@@ -77,7 +82,7 @@ internal class DownmixAudioProcessor(
                 floatArrayOf(1f, 0f),
                 floatArrayOf(0f, 1f),
                 floatArrayOf(CENTRE_GAIN, CENTRE_GAIN),
-                floatArrayOf(0f, 0f),
+                floatArrayOf(LFE_GAIN, LFE_GAIN),
                 floatArrayOf(BACK_GAIN, 0f),
                 floatArrayOf(0f, BACK_GAIN),
                 floatArrayOf(SURROUND_GAIN, 0f),

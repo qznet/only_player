@@ -49,6 +49,9 @@ internal class AudioModeController(
     private var player: Player? = null
     private var lastSwitchMs = 0L
     private var pendingSpeed = 0f
+
+    /** 最后一次**请求**的速度：重选窗口里 player 读回来的还是旧值，判定不能靠它。 */
+    private var requestedSpeed = 1f
     private var retries = 0
     private var reselectInFlight = false
 
@@ -63,6 +66,7 @@ internal class AudioModeController(
 
     fun attach(player: Player) {
         this.player = player
+        requestedSpeed = player.playbackParameters.speed
         reselectInFlight = false
         pendingSpeed = 0f
         retries = 0
@@ -79,6 +83,7 @@ internal class AudioModeController(
      */
     fun requestSpeed(player: Player, speed: Float): Boolean {
         this.player = player
+        requestedSpeed = speed
         val sink = sink ?: return applyNow(player, speed)
         // Nothing loaded: there is no configuration to change, and the flag the sink was built with
         // already matches this rate (attach keeps it in step). Without this guard the rate the
@@ -204,7 +209,9 @@ internal class AudioModeController(
         }
         val mime = audioMime(player) ?: return
         if (mime == MimeTypes.AUDIO_RAW) return
-        val speed = player.playbackParameters.speed
+        // 用意图值而不是 player 回来的速度：重选窗口里后者仍是旧值，会把刚跨过去的
+        // 1x 判成相反模式，连按时卡在 1.1/0.9（just-plus-player 338df5bb 同类问题）。
+        val speed = requestedSpeed
         val wantDecode = !isNormal(speed)
         // isPassthrough and wantDecode are complementary: equal means the sink is bitstreaming a
         // rate that cannot be stretched (or decoding one that should not be), which is the failure.
