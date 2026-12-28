@@ -1,6 +1,7 @@
 package one.only.player.core.ui.components
 
 import android.content.res.Configuration
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -13,8 +14,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -25,10 +29,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import one.only.player.core.ui.navigation.LocalIsNavEntryCovered
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -182,4 +194,95 @@ private fun TvFocusBottomTrap() {
             .onFocusChanged { state -> isFocused = state.isFocused }
             .focusable(),
     )
+}
+
+/**
+ * 让数值条（Miuix `SliderPreference` / `Slider`）在 TV 上能被遥控器选中并左右调节。
+ *
+ * Miuix 的 `SliderPreference` 内部 `BasicComponent` 只有在 `onClick != null` 时才加
+ * `clickable`，`Slider` 本身只挂 `pointerInput` 处理触摸拖动——整行在 Compose 焦点系统里
+ * **根本没有 FocusTarget**，所以 DPAD 上下遍历会直接跳过它，左右键也无从调节。
+ *
+ * 这里补上一个 TV 专属焦点节点：焦点反显 + `focusable()`，并在 KeyInput 阶段消费
+ * DPAD_LEFT / DPAD_RIGHT 做步进（`onPreviewKeyEvent` 返回 true 会短路 `super.dispatchKeyEvent`，
+ * 因此不会同时又触发 Android View 层的方向键焦点导航；上下键不消费，照常移动焦点）。
+ *
+ * 注意点：
+ * - `focusable()` 是 `Focusability.Always`，不会随 `InputMode.Touch` 焦点屏蔽退出，所以被
+ *   上层页面覆盖时（[LocalIsNavEntryCovered]）必须整个不加节点，否则会重演 code332/333 的
+ *   "隐形焦点落点"问题。
+ * - `onPreviewKeyEvent` 必须放在 `focusable()` 之后：`FocusOwnerImpl.lastLocalKeyInputNode()`
+ *   从 FocusTarget 向后找同段的 KeyInput 节点，在前面找不到。
+ * - `onValueChangeFinished` 不能在按键回调里同步调用——调用方的提交 lambda 捕获的是组合
+ *   快照（例如 `draftPreferences.xxx`），此时 `onValueChange` 引发的重组还没发生，会提交旧值。
+ *   改为记一次计数，等一帧后由 `LaunchedEffect` 调用，届时 lambda 已是最新快照。
+ *
+ * 手机端（非 TV）完全返回原 Modifier，不引入任何焦点/按键行为。
+ */
+@Composable
+fun Modifier.tvSliderFocus(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    enabled: Boolean = true,
+    steps: Int = 0,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
+): Modifier {
+    val isCovered = LocalIsNavEntryCovered.current
+    if (!enabled || !isTvDevice() || isCovered) return this
+
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentFinished by rememberUpdatedState(onValueChangeFinished)
+    val step = remember(valueRange, steps) { tvSliderKeyStep(valueRange, steps) }
+    // 长按/连按时 `value` 的重组可能滞后一帧，用 pendingValue 保证连续步进不丢。
+    var pendingValue by remember { mutableFloatStateOf(Float.NaN) }
+    var keyboardSteps by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(value) { pendingValue = Float.NaN }
+    LaunchedEffect(keyboardSteps) {
+        if (keyboardSteps == 0) return@LaunchedEffect
+        withFrameNanos { }
+        currentFinished?.invoke()
+    }
+
+    return this
+        .tvFocusRing()
+        .focusable()
+        .onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val direction = when (event.nativeKeyEvent.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                else -> return@onPreviewKeyEvent false
+            }
+            if (step <= 0f) return@onPreviewKeyEvent true
+            val start = valueRange.start
+            val end = valueRange.endInclusive
+            val base = if (pendingValue.isNaN()) currentValue else pendingValue
+            val ticks = ((base - start) / step).roundToInt() + direction
+            val next = (start + ticks * step).coerceIn(start, end)
+            pendingValue = next
+            if (abs(next - base) < step / 4f) return@onPreviewKeyEvent true
+            currentOnValueChange(next)
+            keyboardSteps++
+            true
+        }
+}
+
+/** 左右键每次的步进：离散刻度按 steps 等分；连续值取 span/100 向上对齐到 1/2/5×10^n。 */
+private fun tvSliderKeyStep(range: ClosedFloatingPointRange<Float>, steps: Int): Float {
+    val span = range.endInclusive - range.start
+    if (span <= 0f) return 0f
+    if (steps > 0) return span / (steps + 1)
+    val target = span / 100f
+    val magnitude = 10.0.pow(floor(log10(target.toDouble()))).toFloat()
+    val normalized = target / magnitude
+    val nice = when {
+        normalized <= 1f -> 1f
+        normalized <= 2f -> 2f
+        normalized <= 5f -> 5f
+        else -> 10f
+    }
+    return (nice * magnitude).coerceAtLeast(0.0001f)
 }
