@@ -2,7 +2,9 @@ package one.only.player.feature.videopicker.composables
 
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -24,9 +26,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onFirstVisible
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -231,6 +236,16 @@ fun MediaView(
                     },
                 )
             }
+
+            if (isTv) {
+                item(
+                    key = "tv_focus_bottom_trap",
+                    contentType = "focus_trap",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    TvListBottomFocusTrap()
+                }
+            }
         }
         AppVerticalScrollbar(
             state = lazyGridState,
@@ -241,3 +256,22 @@ fun MediaView(
 
 @Suppress("DEPRECATION")
 private fun Modifier.onVideoFirstVisible(onVisible: () -> Unit): Modifier = onFirstVisible(callback = onVisible)
+
+/**
+ * 文件列表底部的 TV 焦点陷阱：最后一项再按 DPAD_DOWN 时，焦点会离开 LazyVerticalGrid
+ * 落到 RootScaffold 的无反显容器上，表现为"光标消失"。捕获后立刻上移回最后一项。
+ */
+@Composable
+private fun TvListBottomFocusTrap() {
+    val focusManager = LocalFocusManager.current
+    Box(
+        modifier = Modifier
+            .size(1.dp)
+            .onFocusChanged { state ->
+                if (state.isFocused) {
+                    focusManager.moveFocus(FocusDirection.Up)
+                }
+            }
+            .focusable(),
+    )
+}

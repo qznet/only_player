@@ -1,6 +1,7 @@
 package one.only.player.feature.player
 
 import android.graphics.Rect
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,7 @@ import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import androidx.media3.ui.compose.state.rememberPresentationState
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import one.only.player.core.common.Logger
@@ -95,21 +97,29 @@ fun PlayerContentFrame(
             val fillX = containerWidth / videoWidth
             val fillY = containerHeight / videoHeight
 
-            // SurfaceView 锁视频原始 px，避开 holder resize 异步竞态；graphicsLayer 缩放使 HUNDRED_PERCENT 1:1 无插值
             val (baseScaleX, baseScaleY) = when (videoZoomAndContentScaleState.videoContentScale) {
                 VideoContentScale.STRETCH -> fillX to fillY
                 VideoContentScale.BEST_FIT -> min(fillX, fillY).let { it to it }
                 VideoContentScale.CROP -> max(fillX, fillY).let { it to it }
                 VideoContentScale.HUNDRED_PERCENT -> 1f to 1f
             }
-            val surfaceWidthDp = with(density) { videoWidth.toDp() }
-            val surfaceHeightDp = with(density) { videoHeight.toDp() }
+            val effectiveScaleX = baseScaleX * videoZoomAndContentScaleState.zoom
+            val effectiveScaleY = baseScaleY * videoZoomAndContentScaleState.zoom
+            // Android 9（API 28）上 Compose graphicsLayer 的缩放不会同步到 SurfaceView 的独立图层：
+            // 4K 视频的 SurfaceView 保持 3840x2160，窗口只裁出左上 1920x1080，画面被放大两倍并偏向右下。
+            // 因此低版本直接把 SurfaceView 的布局尺寸设为目标显示尺寸，不再依赖 graphicsLayer 缩放。
+            val useLayoutScaledSurface = surfaceType == SURFACE_TYPE_SURFACE_VIEW &&
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            val surfaceWidthPx = if (useLayoutScaledSurface) videoWidth * abs(effectiveScaleX) else videoWidth
+            val surfaceHeightPx = if (useLayoutScaledSurface) videoHeight * abs(effectiveScaleY) else videoHeight
+            val surfaceWidthDp = with(density) { surfaceWidthPx.toDp() }
+            val surfaceHeightDp = with(density) { surfaceHeightPx.toDp() }
             val mirrorScaleX = if (isVideoMirrored) -1f else 1f
             val videoContentModifier = Modifier
                 .requiredSize(surfaceWidthDp, surfaceHeightDp)
                 .graphicsLayer {
-                    scaleX = baseScaleX * videoZoomAndContentScaleState.zoom * mirrorScaleX
-                    scaleY = baseScaleY * videoZoomAndContentScaleState.zoom
+                    scaleX = if (useLayoutScaledSurface) mirrorScaleX else effectiveScaleX * mirrorScaleX
+                    scaleY = if (useLayoutScaledSurface) 1f else effectiveScaleY
                     translationX = videoZoomAndContentScaleState.offset.x
                     translationY = videoZoomAndContentScaleState.offset.y
                 }
