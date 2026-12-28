@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import one.only.player.core.ui.navigation.LocalIsNavEntryCovered
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -102,12 +103,19 @@ fun TvInitialFocusColumn(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val isTv = isTvDevice()
+    // 被上层页面覆盖的条目仍在组合里。锚点与底部陷阱都是 Modifier.focusable()（Always 级），
+    // 不会随输入模式屏蔽退出焦点搜索；不关闭的话，上层页面接管焦点时 enter 搜索会命中这里的
+    // 隐形节点，焦点莫名丢失甚至跑回旧页面。
+    val isCovered = LocalIsNavEntryCovered.current
+    val active = isTv && !isCovered
     val anchorRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    var anchorAlive by remember { mutableStateOf(true) }
+    // 覆盖状态变化时重置锚点：从子页返回重新露出时，会重新走一遍"落焦到首项"。
+    var anchorAlive by remember(isCovered) { mutableStateOf(true) }
 
     if (isTv) {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(isCovered) {
+            if (isCovered) return@LaunchedEffect
             // 等首帧布局完成，FocusRequester 才真正绑定到节点上
             withFrameNanos { }
             val anchorFocused = runCatching { anchorRequester.requestFocus() }.isSuccess
@@ -124,7 +132,7 @@ fun TvInitialFocusColumn(
         verticalArrangement = verticalArrangement,
         horizontalAlignment = horizontalAlignment,
     ) {
-        if (isTv && anchorAlive) {
+        if (active && anchorAlive) {
             Box(
                 modifier = Modifier
                     .size(1.dp)
@@ -133,7 +141,7 @@ fun TvInitialFocusColumn(
             )
         }
         content()
-        if (isTv) {
+        if (active) {
             TvFocusBottomTrap()
         }
     }
@@ -157,14 +165,21 @@ fun TvInitialFocusColumn(
 @Composable
 private fun TvFocusBottomTrap() {
     val focusManager = LocalFocusManager.current
+    // 不能在 onFocusChanged 回调里同步 moveFocus：焦点回调可能发生在组合 applyChanges 期间
+    // （例如页面切换后失效焦点、Android 视图层重新请求焦点），此时同步做 2D 焦点搜索会触发
+    // Lazy 容器的 beyondBounds 测量 → subcompose，组合还没 apply 完直接抛
+    // ComposeRuntimeError: pending composition has not been applied。
+    // 改为先记状态，等这一帧组合应用完成后再移动焦点。
+    var isFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(isFocused) {
+        if (isFocused) {
+            focusManager.moveFocus(FocusDirection.Up)
+        }
+    }
     Box(
         modifier = Modifier
             .size(1.dp)
-            .onFocusChanged { state ->
-                if (state.isFocused) {
-                    focusManager.moveFocus(FocusDirection.Up)
-                }
-            }
+            .onFocusChanged { state -> isFocused = state.isFocused }
             .focusable(),
     )
 }
