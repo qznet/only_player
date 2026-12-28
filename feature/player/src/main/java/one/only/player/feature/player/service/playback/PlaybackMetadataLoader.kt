@@ -98,7 +98,8 @@ internal class PlaybackMetadataLoader(
                     .setDurationMs(durationMs)
                     .setExtras(
                         positionMs = metadata.positionMs ?: state?.position,
-                        videoScale = metadata.videoZoom ?: state?.videoScale,
+                        // 起播强制忽略数据库中残留的历史手势 zoom/pan，避免画面放大偏移
+                        videoScale = metadata.videoZoom,
                         audioTrackIndex = metadata.audioTrackIndex ?: state?.audioTrackIndex,
                         subtitleTrackKey = metadata.subtitleTrackKey ?: state?.subtitleTrackKey,
                         subtitleDelayMilliseconds = metadata.subtitleDelayMilliseconds ?: state?.subtitleDelayMilliseconds,

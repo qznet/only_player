@@ -25,7 +25,6 @@ import one.only.player.core.common.Logger
 import one.only.player.core.model.VideoContentScale
 import one.only.player.feature.player.extensions.copy
 import one.only.player.feature.player.extensions.next
-import one.only.player.feature.player.extensions.videoZoom
 
 @UnstableApi
 @Composable
@@ -205,11 +204,13 @@ class VideoZoomAndContentScaleState(
     }
 
     suspend fun observe() {
-        zoom = player.currentMediaItem?.mediaMetadata?.videoZoom ?: 1f
+        // TV 起播时强制忽略历史手势缩放/平移：残留的 zoom 与 offset 会让画面放大偏移，只露出局部。
+        zoom = 1f
+        offset = Offset.Zero
         player.listen { events ->
-            if (events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
-                zoom = player.currentMediaItem?.mediaMetadata?.videoZoom ?: 1f
-                offset = offset.coerceInPanBounds()
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                zoom = 1f
+                offset = Offset.Zero
             }
         }
     }
