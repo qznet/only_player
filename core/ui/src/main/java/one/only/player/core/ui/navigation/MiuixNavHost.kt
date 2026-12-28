@@ -120,6 +120,7 @@ fun MiuixNavHost(
         entry<MiuixBackStackKey>(contentKey = { it.entry.id }, swipeDismiss = swipeDismiss) { key ->
             MiuixEntryContent(
                 entry = key.entry,
+                isCovered = entries.lastOrNull() !== key.entry,
                 navigator = navigator,
                 saveableStateHolder = saveableStateHolder,
                 gestureGate = gestureGate,
@@ -134,6 +135,7 @@ fun MiuixNavHost(
 @Composable
 private fun MiuixEntryContent(
     entry: NavBackStackEntry,
+    isCovered: Boolean,
     navigator: MiuixNavigator,
     saveableStateHolder: SaveableStateHolder,
     gestureGate: MiuixNavigationGestureGate,
@@ -185,7 +187,9 @@ private fun MiuixEntryContent(
                 MiuixEntryGestureGate(gestureGate, entry.id)
             },
         ) {
-            (entry.destination as MiuixNavigator.Destination).content(entry)
+            NavEntryFocusShield(isCovered = isCovered) {
+                (entry.destination as MiuixNavigator.Destination).content(entry)
+            }
         }
     }
 }

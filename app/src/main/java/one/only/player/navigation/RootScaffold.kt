@@ -62,6 +62,7 @@ import one.only.player.core.ui.components.surfaceBlur
 import one.only.player.core.ui.components.tvFocusRing
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.LocalRootBottomBarPadding
+import one.only.player.core.ui.navigation.LocalIsNavEntryCovered
 import one.only.player.ui.component.FloatingBottomBar
 import one.only.player.ui.component.FloatingBottomBarItem
 import one.only.player.ui.component.HyperOsBottomBar
@@ -138,6 +139,10 @@ fun RootScaffold(
     // 焦点一到这排就回不到上面的列表；显式交给它才回得去。
     // 容器自身也可聚焦：FocusRequester 只能落在可聚焦节点上，否则 requestFocus 无效。
     val pageContentFocusRequester = remember { FocusRequester() }
+    // 根页被上层页面（文件夹页 / 设置详情页）覆盖时，内容容器自身必须退出焦点搜索：
+    // 它用的是 Modifier.focusable()（Focusability.Always），不随输入模式屏蔽；
+    // 被覆盖后它仍是一个铺满屏幕的可聚焦节点，几何搜索会把它当成左右方向的落点。
+    val isCovered = LocalIsNavEntryCovered.current
 
     Box(modifier = modifier.fillMaxSize()) {
         HorizontalPager(
@@ -154,7 +159,7 @@ fun RootScaffold(
                     modifier = Modifier
                         .fillMaxSize()
                         .focusRequester(pageContentFocusRequester)
-                        .focusable(),
+                        .focusable(enabled = !isCovered),
                 ) {
                     content(destinations[page])
                 }
