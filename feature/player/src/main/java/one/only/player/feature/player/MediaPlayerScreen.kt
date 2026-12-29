@@ -1,6 +1,5 @@
 package one.only.player.feature.player
 
-import android.content.Context
 import android.content.res.Configuration
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -232,11 +231,10 @@ private fun handleVerticalDirectionKey(
     isIncrease: Boolean,
     controlsVisibilityState: ControlsVisibilityState,
     playbackParametersState: PlaybackParametersState,
-    context: Context,
-): Boolean {
+): Float? {
     // 非全屏（控制栏可见）时，上下键不做拦截，交给焦点系统用于导航选择屏幕按钮
     if (controlsVisibilityState.isControlsVisible) {
-        return false
+        return null
     }
 
     // 全屏（控制栏隐藏）时，上下键按 0.1 步进调节倍速
@@ -246,12 +244,7 @@ private fun handleVerticalDirectionKey(
         .round(2)
     playbackParametersState.setPlaybackSpeed(newSpeed)
     Logger.debug(TAG, "Keyboard playback speed: speed=$newSpeed")
-    Toast.makeText(
-        context,
-        context.getString(coreUiR.string.playback_speed_toast, newSpeed),
-        Toast.LENGTH_SHORT,
-    ).show()
-    return true
+    return newSpeed
 }
 
 @OptIn(UnstableApi::class)
@@ -768,6 +761,8 @@ internal fun MediaPlayerScreen(
     var shouldRequestInitialControlFocus by remember { mutableStateOf(false) }
     var keyboardFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var keyboardFeedbackTick by remember { mutableIntStateOf(0) }
+    var speedKeyFeedback by remember { mutableStateOf<String?>(null) }
+    var speedKeyFeedbackTick by remember { mutableIntStateOf(0) }
     val mutedLabel = stringResource(coreUiR.string.player_muted_indicator)
     val unmutedLabel = stringResource(coreUiR.string.player_unmuted_indicator)
 
@@ -776,10 +771,21 @@ internal fun MediaPlayerScreen(
         keyboardFeedbackTick++
     }
 
+    fun showSpeedKeyFeedback(speed: Float) {
+        speedKeyFeedback = String.format(Locale.US, "%.1fx", speed)
+        speedKeyFeedbackTick++
+    }
+
     LaunchedEffect(keyboardFeedbackTick) {
         if (keyboardFeedbackMessage == null) return@LaunchedEffect
         delay(1200)
         keyboardFeedbackMessage = null
+    }
+
+    LaunchedEffect(speedKeyFeedbackTick) {
+        if (speedKeyFeedback == null) return@LaunchedEffect
+        delay(1200)
+        speedKeyFeedback = null
     }
 
     LaunchedEffect(
@@ -865,20 +871,22 @@ internal fun MediaPlayerScreen(
                 showKeyboardFeedback("+${seconds}s")
             },
             onUpKey = {
-                handleVerticalDirectionKey(
+                val newSpeed = handleVerticalDirectionKey(
                     isIncrease = true,
                     controlsVisibilityState = currentControlsVisibilityState.value,
                     playbackParametersState = currentPlaybackParametersState.value,
-                    context = context,
                 )
+                if (newSpeed != null) showSpeedKeyFeedback(newSpeed)
+                newSpeed != null
             },
             onDownKey = {
-                handleVerticalDirectionKey(
+                val newSpeed = handleVerticalDirectionKey(
                     isIncrease = false,
                     controlsVisibilityState = currentControlsVisibilityState.value,
                     playbackParametersState = currentPlaybackParametersState.value,
-                    context = context,
                 )
+                if (newSpeed != null) showSpeedKeyFeedback(newSpeed)
+                newSpeed != null
             },
             onToggleMute = {
                 if (currentCastState.value.isCastingActive) {
@@ -1598,6 +1606,17 @@ internal fun MediaPlayerScreen(
                             .testTag("long_press_speed_overlay"),
                         speedText = longPressOverlayUiState.speedText,
                         animationStep = longPressOverlayAnimationStep,
+                    )
+                }
+
+                if (speedKeyFeedback != null && longPressOverlayUiState == null) {
+                    InfoView(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = longPressOverlayTopPadding)
+                            .testTag("speed_key_feedback"),
+                        info = speedKeyFeedback.orEmpty(),
+                        textStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     )
                 }
 

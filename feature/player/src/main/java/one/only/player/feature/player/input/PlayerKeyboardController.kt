@@ -212,6 +212,7 @@ class PlayerKeyboardController(
         else -> false
     }
 
+    // 控制栏隐藏时 OK 键直接暂停/继续并展开控制栏，同时将焦点交给播放按钮。
     private fun handleFocusActivationKey(
         action: Int,
         isCanceled: Boolean,
@@ -223,7 +224,10 @@ class PlayerKeyboardController(
         return when (action) {
             KeyEvent.ACTION_DOWN -> true
             KeyEvent.ACTION_UP -> {
-                if (!isCanceled) onShowControlsForFocus()
+                if (!isCanceled) {
+                    onShowControlsForFocus()
+                    onTogglePlayPause()
+                }
                 true
             }
 
