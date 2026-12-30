@@ -35,8 +35,13 @@ jobs:
           git remote add upstream "$UPSTREAM_REPO" 2>/dev/null || true
           git fetch upstream main
           if git merge --no-edit upstream/main; then
-            echo "上游合并成功，尝试推送回 fork"
-            git push origin HEAD:main || echo "推送失败，继续基于本地合并结果构建"
+            echo "上游合并成功"
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              echo "main 分支触发，尝试推送回 fork"
+              git push origin HEAD:main || echo "推送失败，继续基于本地合并结果构建"
+            else
+              echo "非 main 分支触发，跳过推送回 fork main"
+            fi
           else
             git merge --abort
             echo "上游合并存在冲突，已回退，基于当前 fork 代码构建"
@@ -87,6 +92,7 @@ jobs:
           if-no-files-found: error
 
       - name: 发布 latest Release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: qznet/only_player
