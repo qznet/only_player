@@ -6,8 +6,14 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,13 +39,19 @@ import kotlinx.coroutines.withContext
 import one.only.player.core.common.Logger
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppIconButton as IconButton
+import one.only.player.core.ui.components.AppLoadingState
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppTopAppBar
 import one.only.player.core.ui.components.AppVerticalScrollbar
+import one.only.player.core.ui.components.CardItemGap
+import one.only.player.core.ui.components.LoadingDisplayState
 import one.only.player.core.ui.components.PageContentTopPadding
+import one.only.player.core.ui.components.SettingsGroupGap
 import one.only.player.core.ui.components.TvInitialFocusColumn
+import one.only.player.core.ui.components.rememberDelayedLoadingState
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.withBottomFallback
+import one.only.player.settings.composables.SettingsSectionTitle
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -150,35 +162,55 @@ fun LogsScreen(
         },
     ) { innerPadding ->
         val contentPadding = innerPadding.withBottomFallback()
-        Box(modifier = Modifier.fillMaxSize()) {
-            TvInitialFocusColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(state = scrollState)
-                    .padding(contentPadding)
-                    .padding(top = PageContentTopPadding)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when {
-                    isLoading -> Text(text = stringResource(R.string.logs_loading))
-                    !hasLogs -> Text(text = stringResource(R.string.no_logs))
-                    else -> logPreview.toLogEntries().forEach { entry ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = entry,
-                                fontFamily = FontFamily.Monospace,
-                                style = MiuixTheme.textStyles.footnote1,
-                                modifier = Modifier.padding(12.dp),
-                            )
+        val loadingDisplayState = rememberDelayedLoadingState(isLoading = isLoading)
+        AnimatedContent(
+            targetState = loadingDisplayState,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(durationMillis = 200)) togetherWith
+                    fadeOut(animationSpec = tween(durationMillis = 150))
+            },
+            label = "logs_loading_transition",
+        ) { displayState ->
+            when (displayState) {
+                LoadingDisplayState.HOLD -> Box(modifier = Modifier.fillMaxSize())
+                LoadingDisplayState.LOADING -> AppLoadingState(
+                    contentPadding = contentPadding,
+                    message = stringResource(R.string.logs_loading),
+                )
+                LoadingDisplayState.CONTENT -> Box(modifier = Modifier.fillMaxSize()) {
+                    TvInitialFocusColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(state = scrollState)
+                            .padding(contentPadding)
+                            .padding(top = PageContentTopPadding)
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(SettingsGroupGap),
+                    ) {
+                        if (!hasLogs) {
+                            Text(text = stringResource(R.string.no_logs))
+                        } else {
+                            SettingsSectionTitle(stringResource(R.string.settings_section_recent_logs))
+                            Column(verticalArrangement = Arrangement.spacedBy(CardItemGap)) {
+                                logPreview.toLogEntries().forEach { entry ->
+                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = entry,
+                                            fontFamily = FontFamily.Monospace,
+                                            style = MiuixTheme.textStyles.footnote1,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+                    AppVerticalScrollbar(
+                        state = scrollState,
+                        contentPadding = contentPadding,
+                    )
                 }
             }
-            AppVerticalScrollbar(
-                state = scrollState,
-                contentPadding = contentPadding,
-            )
         }
     }
 }

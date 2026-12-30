@@ -50,9 +50,7 @@ fun CardListItem(
     val ignoredMaterialCompatibility = colors to shapes
     val itemInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
     val itemShape = preferenceCardShape()
-    // tvFocusRing 与 focusRequester 必须和 combinedClickable 处在同一个 layout node
-    // （即 .clip() 之后、combinedClickable 之前），否则 onFocusChanged 收不到焦点事件，
-    // 电视上文件列表虽然能移动焦点却完全没有反显高亮。
+    // `tvFocusRing` 须置于 `.clip()` 之后、`combinedClickable` 之前，与焦点目标同节点，否则反显不亮。
     val clickableModifier = if (isEnabled) {
         Modifier
             .clip(itemShape)

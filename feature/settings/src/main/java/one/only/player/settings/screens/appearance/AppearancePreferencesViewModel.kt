@@ -15,9 +15,9 @@ import one.only.player.core.common.AppLanguageManager
 import one.only.player.core.common.AppThemeMode
 import one.only.player.core.common.AppThemeModeManager
 import one.only.player.core.data.repository.PreferencesRepository
-import one.only.player.core.model.AppIconStyle
 import one.only.player.core.model.AppScale
 import one.only.player.core.model.ApplicationPreferences
+import one.only.player.core.model.BottomNavigation
 import one.only.player.core.model.HyperOsBottomBarDefaults
 import one.only.player.core.model.NavigationBarStyle
 import one.only.player.core.model.PopupMenuStyle
@@ -47,12 +47,10 @@ class AppearancePreferencesViewModel @Inject constructor(
 
     fun onEvent(event: AppearancePreferencesEvent) {
         when (event) {
-            is AppearancePreferencesEvent.ShowDialog -> showDialog(event.value)
             is AppearancePreferencesEvent.UpdateThemeConfig -> updateThemeConfig(event.themeConfig)
             is AppearancePreferencesEvent.UpdateAppLanguage -> updateAppLanguage(event.languageTag)
             is AppearancePreferencesEvent.UpdateAppScale -> updateAppScale(event.scale)
             AppearancePreferencesEvent.ToggleUseDynamicColors -> toggleUseDynamicColors()
-            is AppearancePreferencesEvent.UpdateAppIconStyle -> updateAppIconStyle(event.style)
             AppearancePreferencesEvent.ToggleNavigateHomeOnTitleLongPress -> toggleNavigateHomeOnTitleLongPress()
             is AppearancePreferencesEvent.UpdateTopBarStyle -> updateTopBarStyle(event.style)
             is AppearancePreferencesEvent.UpdateNavigationBarStyle -> updateNavigationBarStyle(event.style)
@@ -61,16 +59,10 @@ class AppearancePreferencesViewModel @Inject constructor(
             is AppearancePreferencesEvent.UpdateHyperOsBottomBarHeight -> updateHyperOsBottomBarHeight(event.heightDp)
             AppearancePreferencesEvent.ToggleBlurNavigationBar -> toggleBlurNavigationBar()
             AppearancePreferencesEvent.ToggleBlurTopBar -> toggleBlurTopBar()
-            AppearancePreferencesEvent.ToggleShowCloudTab -> toggleShowCloudTab()
+            is AppearancePreferencesEvent.UpdateNavigation -> updateNavigation(event.navigation)
             is AppearancePreferencesEvent.ToggleEnablePredictiveBack -> {
                 toggleEnablePredictiveBack(event.isEnabled, event.onApplied)
             }
-        }
-    }
-
-    private fun showDialog(value: AppearancePreferenceDialog?) {
-        uiStateInternal.update {
-            it.copy(showDialog = value)
         }
     }
 
@@ -99,14 +91,6 @@ class AppearancePreferencesViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.updateApplicationPreferences {
                 it.copy(shouldUseDynamicColors = !it.shouldUseDynamicColors)
-            }
-        }
-    }
-
-    private fun updateAppIconStyle(style: AppIconStyle) {
-        viewModelScope.launch {
-            preferencesRepository.updateApplicationPreferences {
-                it.copy(appIconStyle = style)
             }
         }
     }
@@ -185,11 +169,9 @@ class AppearancePreferencesViewModel @Inject constructor(
         }
     }
 
-    private fun toggleShowCloudTab() {
+    private fun updateNavigation(navigation: BottomNavigation) {
         viewModelScope.launch {
-            preferencesRepository.updateApplicationPreferences {
-                it.copy(shouldShowCloudTab = !it.shouldShowCloudTab)
-            }
+            preferencesRepository.updateApplicationPreferences { it.copy(bottomNavigation = navigation) }
         }
     }
 
@@ -208,7 +190,6 @@ class AppearancePreferencesViewModel @Inject constructor(
 
 @Stable
 data class AppearancePreferencesUiState(
-    val showDialog: AppearancePreferenceDialog? = null,
     val preferences: ApplicationPreferences = ApplicationPreferences(),
 )
 
@@ -219,12 +200,10 @@ private fun ThemeConfig.toAppThemeMode(): AppThemeMode = when (this) {
 }
 
 sealed interface AppearancePreferencesEvent {
-    data class ShowDialog(val value: AppearancePreferenceDialog?) : AppearancePreferencesEvent
     data class UpdateThemeConfig(val themeConfig: ThemeConfig) : AppearancePreferencesEvent
     data class UpdateAppLanguage(val languageTag: String) : AppearancePreferencesEvent
     data class UpdateAppScale(val scale: Float) : AppearancePreferencesEvent
     data object ToggleUseDynamicColors : AppearancePreferencesEvent
-    data class UpdateAppIconStyle(val style: AppIconStyle) : AppearancePreferencesEvent
     data object ToggleNavigateHomeOnTitleLongPress : AppearancePreferencesEvent
     data class UpdateTopBarStyle(val style: TopBarStyle) : AppearancePreferencesEvent
     data class UpdateNavigationBarStyle(val style: NavigationBarStyle) : AppearancePreferencesEvent
@@ -233,18 +212,9 @@ sealed interface AppearancePreferencesEvent {
     data class UpdateHyperOsBottomBarHeight(val heightDp: Int) : AppearancePreferencesEvent
     data object ToggleBlurNavigationBar : AppearancePreferencesEvent
     data object ToggleBlurTopBar : AppearancePreferencesEvent
-    data object ToggleShowCloudTab : AppearancePreferencesEvent
+    data class UpdateNavigation(val navigation: BottomNavigation) : AppearancePreferencesEvent
     data class ToggleEnablePredictiveBack(
         val isEnabled: Boolean,
         val onApplied: () -> Unit,
     ) : AppearancePreferencesEvent
-}
-
-sealed interface AppearancePreferenceDialog {
-    data object Theme : AppearancePreferenceDialog
-    data object AppIconStyle : AppearancePreferenceDialog
-    data object AppLanguage : AppearancePreferenceDialog
-    data object TopBarStyle : AppearancePreferenceDialog
-    data object NavigationBarStyle : AppearancePreferenceDialog
-    data object PopupMenuStyle : AppearancePreferenceDialog
 }

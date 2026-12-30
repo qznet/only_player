@@ -47,6 +47,7 @@ import one.only.player.core.ui.components.AppTopAppBar
 import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CancelButton
 import one.only.player.core.ui.components.CardItemGap
+import one.only.player.core.ui.components.MediaMessageState
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.components.RadioTextButton
 import one.only.player.core.ui.components.SearchTopAppBar
@@ -60,8 +61,6 @@ import one.only.player.feature.videopicker.composables.FolderThumbnail
 import one.only.player.feature.videopicker.composables.LibraryEntryItem
 import one.only.player.feature.videopicker.composables.LibraryIconThumb
 import one.only.player.feature.videopicker.composables.MediaItemContentPadding
-import one.only.player.feature.videopicker.composables.MediaMessageActionButton
-import one.only.player.feature.videopicker.composables.MediaMessageState
 import one.only.player.feature.videopicker.composables.MenuAction
 import one.only.player.feature.videopicker.composables.RemoteServerConnectingDialog
 import one.only.player.feature.videopicker.composables.VideoName
@@ -80,7 +79,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun FavoritesRoute(
     viewModel: FavoritesViewModel = hiltViewModel(),
-    onNavigateUp: () -> Unit,
     onPlayLocalVideo: (Uri) -> Unit,
     onOpenLocalFolder: (String) -> Unit,
     onOpenRemoteDirectory: (Long, String) -> Unit,
@@ -120,7 +118,6 @@ fun FavoritesRoute(
 
     FavoritesScreen(
         uiState = uiState,
-        onNavigateUp = onNavigateUp,
         onEvent = viewModel::onEvent,
     )
 }
@@ -128,7 +125,6 @@ fun FavoritesRoute(
 @Composable
 internal fun FavoritesScreen(
     uiState: FavoritesUiState,
-    onNavigateUp: () -> Unit = {},
     onEvent: (FavoritesUiEvent) -> Unit = {},
 ) {
     var movingItem by remember { mutableStateOf<FavoriteItem?>(null) }
@@ -172,21 +168,6 @@ internal fun FavoritesScreen(
                     AppTopAppBar(
                         title = title,
                         scrollBehavior = scrollBehavior,
-                        navigationIcon = {
-                            // 根目录作为底栏 Tab，隐藏返回键；子目录显示返回键回到父目录
-                            if (uiState.currentParentId != null) {
-                                MiuixIconButton(
-                                    onClick = { onEvent(FavoritesUiEvent.NavigateParent) },
-                                    modifier = Modifier.padding(start = 12.dp),
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = AppIcons.ArrowBack,
-                                        contentDescription = stringResource(id = R.string.navigate_up),
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        },
                         actions = {
                             MiuixIconButton(
                                 onClick = { isSearchActive = true },
@@ -203,7 +184,7 @@ internal fun FavoritesScreen(
                                 modifier = Modifier.testTag("btn_favorites_add_folder"),
                             ) {
                                 MiuixIcon(
-                                    imageVector = AppIcons.Add,
+                                    imageVector = AppIcons.AddPlain,
                                     contentDescription = stringResource(R.string.add_favorite_folder),
                                     tint = MiuixTheme.colorScheme.onSurface,
                                 )
@@ -226,7 +207,6 @@ internal fun FavoritesScreen(
                 EmptyFavoritesContent(
                     isSearching = uiState.searchQuery.isNotBlank(),
                     contentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp).withBottomFallback(),
-                    onAddFolderClick = { shouldShowAddFolderDialog = true },
                 )
             } else {
                 val idleVisibleKeys by rememberIdleVisibleItemKeys(listState)
@@ -312,7 +292,6 @@ internal fun FavoritesScreen(
 private fun EmptyFavoritesContent(
     isSearching: Boolean,
     contentPadding: PaddingValues,
-    onAddFolderClick: () -> Unit,
 ) {
     if (isSearching) {
         MediaMessageState(
@@ -327,14 +306,6 @@ private fun EmptyFavoritesContent(
         title = stringResource(R.string.no_favorites),
         message = stringResource(R.string.empty_favorites_hint),
         contentPadding = contentPadding,
-        action = {
-            MediaMessageActionButton(
-                text = stringResource(R.string.add_favorite_folder),
-                icon = AppIcons.Add,
-                onClick = onAddFolderClick,
-                testTag = "btn_favorites_empty_add_folder",
-            )
-        },
     )
 }
 

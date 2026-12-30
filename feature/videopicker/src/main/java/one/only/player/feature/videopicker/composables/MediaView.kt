@@ -71,8 +71,7 @@ fun MediaView(
     val haptic = LocalHapticFeedback.current
     val isTv = isTvDevice()
     val firstItemFocusRequester = remember { FocusRequester() }
-    // 电视上进入文件列表时把焦点直接落到第一个条目，避免焦点停在底栏或内容容器上，
-    // 让遥控器上下键从第一项开始遍历，CardListItem 的 tvFocusRing 负责反显高亮。
+    // 电视上进入文件列表时把焦点落到首项，反显由 `tvFocusRing` 负责。
     LaunchedEffect(isTv, rootFolder.path) {
         if (!isTv) return@LaunchedEffect
         withFrameNanos { }

@@ -40,7 +40,6 @@ class HistoryViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
-    private val selectedFilter = MutableStateFlow(HistorySourceFilter.ALL)
     private val openTarget = MutableStateFlow<HistoryRemoteOpenTarget?>(null)
     private val openMessage = MutableStateFlow<HistoryOpenMessage?>(null)
     private val connectingState = MutableStateFlow<HistoryConnectingState?>(null)
@@ -49,7 +48,7 @@ class HistoryViewModel @Inject constructor(
     private var openRemoteJob: Job? = null
 
     val uiState = combine(
-        combine(getWatchHistoryUseCase(), searchQuery, selectedFilter, ::Triple),
+        combine(getWatchHistoryUseCase(), searchQuery, ::Pair),
         combine(
             preferencesRepository.applicationPreferences,
             preferencesRepository.playerPreferences,
@@ -57,27 +56,19 @@ class HistoryViewModel @Inject constructor(
         ),
         combine(openTarget, openMessage, connectingState, ::Triple),
     ) { historyState, preferencesState, overlayState ->
-        val (allVideos, query, filter) = historyState
+        val (allVideos, query) = historyState
         val (preferences, playerPreferences) = preferencesState
         val (target, message, connecting) = overlayState
-        val hasLocalVideos = allVideos.any { it.remoteInfo == null }
-        val hasCloudVideos = allVideos.any { it.remoteInfo != null }
-        val filteredBySource = when (filter) {
-            HistorySourceFilter.ALL -> allVideos
-            HistorySourceFilter.LOCAL -> allVideos.filter { it.remoteInfo == null }
-            HistorySourceFilter.CLOUD -> allVideos.filter { it.remoteInfo != null }
-        }
         val normalizedQuery = query.trim()
         val visibleVideos = if (normalizedQuery.isBlank()) {
-            filteredBySource
+            allVideos
         } else {
-            filteredBySource.filter { video -> video.matchesSearch(normalizedQuery) }
+            allVideos.filter { video -> video.matchesSearch(normalizedQuery) }
         }
         HistoryUiState(
+            hasLoaded = true,
             videos = visibleVideos,
             totalCount = allVideos.size,
-            hasMixedSources = hasLocalVideos && hasCloudVideos,
-            selectedFilter = filter,
             searchQuery = query,
             preferences = preferences,
             playerPreferences = playerPreferences,
@@ -97,7 +88,6 @@ class HistoryViewModel @Inject constructor(
     fun onEvent(event: HistoryUiEvent) {
         when (event) {
             is HistoryUiEvent.UpdateSearchQuery -> searchQuery.value = event.value
-            is HistoryUiEvent.SelectFilter -> selectedFilter.value = event.filter
             is HistoryUiEvent.Remove -> remove(event.video)
             HistoryUiEvent.Clear -> clear()
             is HistoryUiEvent.OpenRemoteVideo -> openRemoteVideo(event.video)
@@ -167,12 +157,6 @@ class HistoryViewModel @Inject constructor(
     }
 }
 
-enum class HistorySourceFilter {
-    ALL,
-    LOCAL,
-    CLOUD,
-}
-
 data class HistoryConnectingState(
     val videoUri: String,
     val serverLabel: String?,
@@ -190,10 +174,9 @@ sealed interface HistoryOpenMessage {
 
 @Stable
 data class HistoryUiState(
+    val hasLoaded: Boolean = false,
     val videos: List<Video> = emptyList(),
     val totalCount: Int = 0,
-    val hasMixedSources: Boolean = false,
-    val selectedFilter: HistorySourceFilter = HistorySourceFilter.ALL,
     val searchQuery: String = "",
     val preferences: ApplicationPreferences = ApplicationPreferences(),
     val playerPreferences: PlayerPreferences = PlayerPreferences(),
@@ -204,7 +187,6 @@ data class HistoryUiState(
 
 sealed interface HistoryUiEvent {
     data class UpdateSearchQuery(val value: String) : HistoryUiEvent
-    data class SelectFilter(val filter: HistorySourceFilter) : HistoryUiEvent
     data class Remove(val video: Video) : HistoryUiEvent
     data object Clear : HistoryUiEvent
     data class OpenRemoteVideo(val video: Video) : HistoryUiEvent

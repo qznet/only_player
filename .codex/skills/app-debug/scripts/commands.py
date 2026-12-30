@@ -40,8 +40,8 @@ def extra_value(value: str) -> tuple[str, str, object]:
 
 
 PAGES = (
-    "home", "search", "recycle_bin", "favorites", "playlists", "history", "cloud", "settings",
-    "settings.appearance", "settings.media_library", "settings.folders", "settings.thumbnails",
+    "local", "profile", "search", "recycle_bin", "favorites", "playlists", "history", "cloud", "settings",
+    "settings.appearance", "settings.navigation", "settings.media_library", "settings.folders", "settings.thumbnails",
     "settings.player", "settings.player_controls", "settings.gestures", "settings.decoder",
     "settings.audio", "settings.subtitle", "settings.mcp", "settings.general", "settings.about", "settings.libraries",
     "settings.logs",
@@ -53,6 +53,11 @@ PROVIDER_COMMANDS = {
     "settings.set": "Set an explicit application or player preference",
     "settings.toggle": "Toggle a supported Boolean preference",
     "settings.action": "Run a settings maintenance action",
+    "update.check": "Check the selected update channel and APK metadata",
+    "update.state": "Read and reconcile the system update download",
+    "update.download": "Start an update download or a Debug loopback fixture",
+    "update.cancel": "Cancel the update download and clean its files",
+    "update.install": "Request installation of the verified update",
     "cloud.server.add": "Add a cloud server",
     "cloud.server.update": "Update a cloud server",
     "cloud.server.delete": "Delete a cloud server",
@@ -105,6 +110,7 @@ PROVIDER_COMMANDS = {
     "player.toggle_mirror": "Toggle video mirroring",
     "player.show_controls": "Show player controls",
     "player.hide_controls": "Hide player controls",
+    "player.buffering_preview": "Preview or clear the player buffering indicator",
     "player.show_playlist": "Open the playback queue panel",
     "player.show_speed": "Open the playback speed panel",
     "player.show_audio": "Open the audio track panel",
@@ -158,16 +164,21 @@ PROVIDER_COMMANDS = {
 
 GUIDES = {
     "page": "pages.md", "settings": "settings.md", "cloud": "cloud.md",
-    "quick_settings": "quick_settings.md", "favorite": "favorites.md",
+    "update": "updates.md", "quick_settings": "quick_settings.md", "favorite": "favorites.md",
     "playlist": "playlists.md", "history": "playlists.md", "media": "media.md", "player": "player.md",
 }
 
 
 EXAMPLE_ARGUMENTS = {
-    "page.open": "home",
-    "settings.set": "appearance.navigation_bar_style --value HYPER_OS_4",
+    "page.open": "local",
+    "settings.set": "appearance.navigation_tabs --value LOCAL,CLOUD,FAVORITES,PROFILE",
     "settings.toggle": "appearance.top_bar_blur",
     "settings.action": "player.reset_controls",
+    "update.check": "--extra version:s:2.0.9",
+    "update.download": "",
+    "update.state": "",
+    "update.cancel": "",
+    "update.install": "",
     "cloud.server.add": "--extra protocol:s:WEBDAV --extra host:s:192.168.1.10 --extra name:s:Demo",
     "cloud.server.update": "SERVER_ID --extra name:s:Demo",
     "cloud.server.delete": "SERVER_ID",
@@ -213,6 +224,11 @@ EXAMPLE_ARGUMENTS = {
 }
 
 VALUE_HELP = {
+    "update.check": "Check real GitHub Release assets. Optional version string extra overrides the current version for comparison; returns version, download_url, sha256, size_bytes and abi.",
+    "update.state": "Reconcile the persisted download with DownloadManager and the installed package. Returns status, version, download_id, downloaded_bytes, installation_version_code, should_request_installation and failure.",
+    "update.download": "Without extras, download the real available update. Debug fixture extras: download_url (HTTP 127.0.0.1 only), version, sha256, size_bytes (long) and optional abi. Reuses actual download and verification; started=false means no new task was submitted.",
+    "update.cancel": "Remove the application's update task and generated update files; preserve application data.",
+    "update.install": "Open MainActivity and request the system installer for the verified package; success means the request was accepted, not installation completed.",
     "player.seek_to": "Time: milliseconds, 1500ms, 15s or 2m; clamped to the media duration.",
     "player.seek_by": "Signed time offset; use --value=-5s for a negative value with a unit.",
     "player.long_press_speed": "Speed: 0.2..4.0. Extra duration_ms: positive milliseconds, recommended <=2500.",
@@ -225,6 +241,7 @@ VALUE_HELP = {
     "player.ab_loop.set": "Value: comma-separated start/end in milliseconds, collapsed=true|false. Example: start=5000,end=10000,collapsed=false.",
     "player.ab_loop.state": "Snapshot: active, startMs, endMs, activeEnd, iteration, collapsed, positionMs, isPlaying and dragging.",
     "player.ab_loop.collapse": "Value: true|false; omitted means toggle. Setting true confirms and collapses the dock. Requires an active loop; returns the A-B state snapshot.",
+    "player.buffering_preview": "--enabled true|false; omitted means toggle. Keeps the player buffering indicator visible for visual verification.",
     "player.show_subtitle": "Open subtitle management. btn_add_subtitle opens file/link/search choices; btn_subtitle_sync adjusts timing; btn_subtitle_details_<index> opens file details with btn_save_subtitle_library, btn_save_subtitle and btn_remove_subtitle for added subtitles.",
     "player.show_subtitle_style": "Open the independent subtitle style panel. btn_subtitle_fonts selects fonts; btn_subtitle_preview_screen temporarily hides the panel; btn_return_subtitle_style restores it. Font import and directory selection use the system document picker.",
     "player.subtitle.save": "Target or value: zero-based subtitle track index. Only added external subtitles can be saved. Success means the save picker was requested; choose a destination and verify the saved file separately.",

@@ -62,7 +62,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -74,12 +73,14 @@ import one.only.player.core.model.CloudQuickSettings
 import one.only.player.core.model.MediaLayoutMode
 import one.only.player.core.model.RemoteFile
 import one.only.player.core.model.RemoteServer
+import one.only.player.core.model.ServerProtocol
 import one.only.player.core.model.resolveMediaLayouts
 import one.only.player.core.model.resolveQuickSettings
 import one.only.player.core.model.withQuickSettings
 import one.only.player.core.ui.R
 import one.only.player.core.ui.components.AppDialog
 import one.only.player.core.ui.components.AppIconButton as MiuixIconButton
+import one.only.player.core.ui.components.AppLoadingState
 import one.only.player.core.ui.components.AppScaffold
 import one.only.player.core.ui.components.AppSmallTopAppBar
 import one.only.player.core.ui.components.AppTopAppBar
@@ -87,7 +88,10 @@ import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CardItemGap
 import one.only.player.core.ui.components.CardListItem
 import one.only.player.core.ui.components.ListSectionTitle
+import one.only.player.core.ui.components.LoadingDisplayState
+import one.only.player.core.ui.components.MediaMessageState
 import one.only.player.core.ui.components.PageContentTopPadding
+import one.only.player.core.ui.components.rememberDelayedLoadingState
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.plus
@@ -100,9 +104,9 @@ import one.only.player.feature.videopicker.composables.FolderThumbnail
 import one.only.player.feature.videopicker.composables.LastPlayedPillBadge
 import one.only.player.feature.videopicker.composables.LocalNetworkPermissionMissingScreen
 import one.only.player.feature.videopicker.composables.MediaItemContentPadding
-import one.only.player.feature.videopicker.composables.MediaMessageActionButton
-import one.only.player.feature.videopicker.composables.MediaMessageState
 import one.only.player.feature.videopicker.composables.MediaMetaText
+import one.only.player.feature.videopicker.composables.MediaPickerPathEntry
+import one.only.player.feature.videopicker.composables.MediaPickerPathPanel
 import one.only.player.feature.videopicker.composables.MediaSectionTitleStartPadding
 import one.only.player.feature.videopicker.composables.MenuAction
 import one.only.player.feature.videopicker.composables.MenuActionsPopup
@@ -118,9 +122,11 @@ import one.only.player.feature.videopicker.composables.SingleColumnCardVerticalP
 import one.only.player.feature.videopicker.composables.VideoInfoDialog
 import one.only.player.feature.videopicker.composables.VideoName
 import one.only.player.feature.videopicker.composables.VideoThumbnailWidth
+import one.only.player.feature.videopicker.composables.directoryTitleGestures
 import one.only.player.feature.videopicker.composables.mediaGridGeometry
 import one.only.player.feature.videopicker.composables.rememberIdleVisibleItemKeys
 import one.only.player.feature.videopicker.composables.rememberLocalNetworkPermissionState
+import one.only.player.feature.videopicker.composables.rememberPathPanelBackdrop
 import one.only.player.feature.videopicker.composables.rememberPullToRefreshTexts
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
@@ -128,6 +134,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -135,6 +142,7 @@ fun CloudBrowseRoute(
     viewModel: CloudBrowseViewModel = hiltViewModel(),
     onNavigateUp: () -> Unit,
     onDirectoryClick: (serverId: Long, path: String) -> Unit,
+    onAncestorClick: (serverId: Long, path: String?) -> Unit,
     onPlayVideo: (uri: Uri, headers: Map<String, String>, initialSubtitleDirectoryUri: Uri?, playlist: List<Uri>, playlistRemotePaths: List<String>) -> Unit,
 ) {
     val context = LocalContext.current
@@ -149,17 +157,10 @@ fun CloudBrowseRoute(
         viewModel.onEvent(CloudBrowseEvent.Retry)
     }
 
-    // 从播放器返回时刷新播放状态
-    LifecycleResumeEffect(Unit) {
-        viewModel.onEvent(CloudBrowseEvent.RefreshPlaybackStates)
-        onPauseOrDispose {}
-    }
-
     if (!isLocalNetworkReady) {
         LocalNetworkPermissionMissingScreen(
             shouldShowRationale = localNetworkPermissionState.shouldShowRationale,
             onGrantClick = localNetworkPermissionState::launchPermissionRequest,
-            onNavigateUp = onNavigateUp,
         )
         return
     }
@@ -186,6 +187,10 @@ fun CloudBrowseRoute(
             val serverId = uiState.server?.id ?: return@CloudBrowseScreen
             onDirectoryClick(serverId, path)
         },
+        onAncestorClick = { path ->
+            val serverId = uiState.server?.id ?: return@CloudBrowseScreen
+            onAncestorClick(serverId, path)
+        },
         onFileClick = { file ->
             val url = viewModel.buildPlayUrl(file) ?: return@CloudBrowseScreen
             val headers = viewModel.buildAuthHeaders(file)
@@ -208,12 +213,27 @@ fun CloudBrowseRoute(
     )
 }
 
+private fun cloudPathEntries(
+    serverName: String,
+    protocol: ServerProtocol?,
+    trail: List<String>,
+): List<MediaPickerPathEntry> = buildList {
+    add(MediaPickerPathEntry(null, serverName, 0, icon = AppIcons.CloudLine))
+    trail.forEachIndexed { index, path ->
+        // WebDAV 的编码路径用于请求，解码仅用于展示。
+        val displayPath = if (protocol == ServerProtocol.WEBDAV) Uri.decode(path) else path
+        val label = displayPath.trimEnd('/').substringAfterLast('/')
+        add(MediaPickerPathEntry(path, label, index + 1, displayPath))
+    }
+}
+
 @Composable
 internal fun CloudBrowseScreen(
     uiState: CloudBrowseUiState,
     onNavigateUp: () -> Unit = {},
     onEvent: (CloudBrowseEvent) -> Unit = {},
     onDirectoryClick: (String) -> Unit = {},
+    onAncestorClick: (String?) -> Unit = {},
     onFileClick: (RemoteFile) -> Unit = {},
     onFileInfoClick: (RemoteFile) -> Unit = {},
     buildFileThumbnailUri: (RemoteFile) -> Uri? = { null },
@@ -278,6 +298,23 @@ internal fun CloudBrowseScreen(
 
     val scrollBehavior = MiuixScrollBehavior()
     val shouldUseLargeTopBar = !isInSelectionMode && uiState.isAtRoot
+    val pathEntries = remember(serverName, uiState.server?.protocol, uiState.directoryTrail) {
+        cloudPathEntries(serverName, uiState.server?.protocol, uiState.directoryTrail)
+    }
+    var shouldShowPathPanel by rememberSaveable(uiState.currentPath) { mutableStateOf(false) }
+    val isPathPanelExpanded = shouldShowPathPanel && !isInSelectionMode && !uiState.isAtRoot
+    val backdrop = if (isPathPanelExpanded) rememberPathPanelBackdrop() else null
+    MiuixBackHandler(enabled = isPathPanelExpanded) { shouldShowPathPanel = false }
+    val selectPath: (String?) -> Unit = { path ->
+        shouldShowPathPanel = false
+        if (path != uiState.currentPath) onAncestorClick(path)
+    }
+    val titleModifier = Modifier
+        .testTag("title_cloud_directory")
+        .directoryTitleGestures(
+            onShowPath = { shouldShowPathPanel = !shouldShowPathPanel },
+            onReturnToRoot = { selectPath(null) }.takeIf { uiState.preferences.shouldNavigateHomeOnTitleLongPress },
+        )
 
     AppScaffold(
         topBar = {
@@ -365,18 +402,6 @@ internal fun CloudBrowseScreen(
                 AppTopAppBar(
                     title = serverName,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        MiuixIconButton(
-                            onClick = onNavigateUp,
-                            modifier = Modifier.padding(start = 12.dp),
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.navigate_up),
-                                tint = MiuixTheme.colorScheme.onBackground,
-                            )
-                        }
-                    },
                     actions = {
                         MiuixIconButton(
                             onClick = { shouldShowQuickSettingsDialog = true },
@@ -392,7 +417,8 @@ internal fun CloudBrowseScreen(
                 )
             } else {
                 AppSmallTopAppBar(
-                    title = serverName,
+                    title = pathEntries.last().label,
+                    titleModifier = titleModifier,
                     isTitleStartAligned = true,
                     navigationIcon = {
                         MiuixIconButton(
@@ -438,15 +464,17 @@ internal fun CloudBrowseScreen(
                 ).withBottomFallback()
                 val refreshTexts = rememberPullToRefreshTexts()
                 PullToRefresh(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = if (backdrop != null) Modifier.fillMaxSize().layerBackdrop(backdrop) else Modifier.fillMaxSize(),
                     isRefreshing = uiState.isRefreshing,
                     onRefresh = { onEvent(CloudBrowseEvent.Retry) },
                     topAppBarScrollBehavior = scrollBehavior.takeIf { !isInSelectionMode },
                     refreshTexts = refreshTexts,
                 ) {
+                    val isDirectoryLoading = (uiState.isLoading || !uiState.hasLoadedDirectory) && !uiState.isError && uiState.files.isEmpty()
+                    val loadingDisplayState = rememberDelayedLoadingState(isLoading = isDirectoryLoading)
                     val contentState = when {
-                        (uiState.isLoading || !uiState.hasLoadedDirectory) && !uiState.isError && uiState.files.isEmpty() ->
-                            CloudBrowseContentState.LOADING
+                        loadingDisplayState == LoadingDisplayState.HOLD -> CloudBrowseContentState.HOLD
+                        loadingDisplayState == LoadingDisplayState.LOADING -> CloudBrowseContentState.LOADING
                         uiState.isError -> CloudBrowseContentState.ERROR
                         uiState.files.isEmpty() -> CloudBrowseContentState.EMPTY
                         else -> CloudBrowseContentState.CONTENT
@@ -460,12 +488,20 @@ internal fun CloudBrowseScreen(
                         label = "cloud_browse_content",
                     ) { targetState ->
                         when (targetState) {
+                            CloudBrowseContentState.HOLD -> Box(modifier = Modifier.fillMaxSize())
+
                             CloudBrowseContentState.LOADING -> {
-                                CloudBrowseLoadingState(
+                                val serverName = uiState.server?.let { server ->
+                                    server.name.takeIf { it.isNotBlank() } ?: server.host
+                                }
+                                AppLoadingState(
                                     contentPadding = contentPadding,
-                                    serverName = uiState.server?.let { server ->
-                                        server.name.takeIf { it.isNotBlank() } ?: server.host
+                                    message = if (serverName.isNullOrBlank()) {
+                                        stringResource(R.string.history_connecting_server)
+                                    } else {
+                                        stringResource(R.string.history_connecting_server_detail, serverName)
                                     },
+                                    modifier = Modifier.testTag("cloud_browse_loading"),
                                 )
                             }
 
@@ -475,8 +511,6 @@ internal fun CloudBrowseScreen(
                                     icon = AppIcons.Cloud,
                                     title = stringResource(R.string.connection_failed),
                                     message = uiState.errorMessage,
-                                    actionText = stringResource(R.string.retry),
-                                    onActionClick = { onEvent(CloudBrowseEvent.Retry) },
                                 )
                             }
 
@@ -521,6 +555,13 @@ internal fun CloudBrowseScreen(
                         }
                     }
                 }
+                MediaPickerPathPanel(
+                    isExpanded = isPathPanelExpanded,
+                    entries = pathEntries,
+                    backdrop = backdrop,
+                    onDismissRequest = { shouldShowPathPanel = false },
+                    onPathSelected = selectPath,
+                )
             }
         }
     }
@@ -709,24 +750,12 @@ private fun CloudBrowseMessageState(
     icon: ImageVector,
     title: String,
     message: String? = null,
-    actionText: String? = null,
-    onActionClick: (() -> Unit)? = null,
 ) {
     MediaMessageState(
         icon = icon,
         title = title,
         contentPadding = contentPadding,
         message = message,
-        action = if (!actionText.isNullOrBlank() && onActionClick != null) {
-            {
-                MediaMessageActionButton(
-                    text = actionText,
-                    onClick = onActionClick,
-                )
-            }
-        } else {
-            null
-        },
     )
 }
 
@@ -935,14 +964,12 @@ private fun RemoteFileSingleColumnCardItem(
                     shape = RectangleShape,
                     aspectRatio = SINGLE_COLUMN_THUMBNAIL_ASPECT_RATIO,
                 )
-                if (isSelected) {
-                    SelectionCheckIndicator(
-                        isSelected = true,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp),
-                    )
-                }
+                SelectionCheckIndicator(
+                    isSelected = isSelected,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                )
             }
 
             Row(
@@ -1219,43 +1246,11 @@ private fun RemoteFileInfoLoadingDialog(
 }
 
 private enum class CloudBrowseContentState {
+    HOLD,
     LOADING,
     ERROR,
     EMPTY,
     CONTENT,
-}
-
-@Composable
-private fun CloudBrowseLoadingState(
-    contentPadding: PaddingValues,
-    serverName: String?,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            // 与 MediaMessageState 保持相同的底部留白重心，加载切到星轨空态/失败态时底部稳定。
-            .padding(
-                start = 28.dp,
-                top = 24.dp,
-                end = 28.dp,
-                bottom = 56.dp,
-            )
-            .testTag("cloud_browse_loading"),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CircularProgressIndicator()
-        Text(
-            text = if (serverName.isNullOrBlank()) {
-                stringResource(R.string.history_connecting_server)
-            } else {
-                stringResource(R.string.history_connecting_server_detail, serverName)
-            },
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-    }
 }
 
 private fun RemoteFile.displayName(settings: CloudQuickSettings): String {

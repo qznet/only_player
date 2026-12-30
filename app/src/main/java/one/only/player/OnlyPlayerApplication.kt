@@ -12,11 +12,11 @@ import one.only.player.core.common.AppThemeModeManager
 import one.only.player.core.common.Logger
 import one.only.player.core.common.PredictiveBackSupport
 import one.only.player.core.common.initializeStorageAccess
-import one.only.player.core.data.mcp.LocalMcpServerManager
 import one.only.player.crash.CRASH_PROCESS_SUFFIX
 import one.only.player.crash.GlobalExceptionHandler
 import one.only.player.crash.StartupRecovery
 import one.only.player.crash.StartupStage
+import one.only.player.update.AppUpdateInstaller
 
 @HiltAndroidApp
 class OnlyPlayerApplication :
@@ -27,7 +27,7 @@ class OnlyPlayerApplication :
     lateinit var imageLoader: Lazy<ImageLoader>
 
     @Inject
-    lateinit var localMcpServerManager: LocalMcpServerManager
+    lateinit var appUpdateInstaller: AppUpdateInstaller
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -43,6 +43,7 @@ class OnlyPlayerApplication :
         if (Application.getProcessName().endsWith(CRASH_PROCESS_SUFFIX)) return
         super.onCreate()
         AppForegroundTracker.register(this)
+        appUpdateInstaller.initialize(this)
         val startupPreferences = StartupPreferencesCache.initialize(context = this)
         AppThemeModeManager.applyPlatformToCurrent(
             context = applicationContext,
@@ -52,7 +53,6 @@ class OnlyPlayerApplication :
             applicationInfo = applicationInfo,
             isEnabled = startupPreferences.shouldEnablePredictiveBack,
         )
-        localMcpServerManager.observePreferences()
         // 后台组件也会启动应用，初始化完成后直接继续，Activity 首帧随后绘制。
         StartupRecovery.markReady()
     }

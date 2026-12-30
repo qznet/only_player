@@ -2,6 +2,7 @@ package one.only.player.settings.screens.about
 
 import android.content.Context
 import android.os.Build
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,16 +24,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,24 +55,23 @@ import androidx.lifecycle.compose.currentStateAsState
 import one.only.player.core.model.TopBarStyle
 import one.only.player.core.model.UpdateChannel
 import one.only.player.core.ui.R
-import one.only.player.core.ui.components.AppDialogHost
+import one.only.player.core.ui.components.AppPopupMenuItem
 import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.ClickablePreferenceItem
 import one.only.player.core.ui.components.LocalTopBarBlur
 import one.only.player.core.ui.components.LocalTopBarStyle
+import one.only.player.core.ui.components.PopupMenuPreferenceItem
 import one.only.player.core.ui.components.PreferenceGroup
 import one.only.player.core.ui.components.PreferenceItem
 import one.only.player.core.ui.components.PreferenceSwitch
-import one.only.player.core.ui.components.RadioTextButton
 import one.only.player.core.ui.components.TvInitialFocusColumn
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.extensions.statusText
 import one.only.player.core.ui.extensions.withBottomFallback
-import one.only.player.settings.composables.OptionsDialog
+import one.only.player.settings.composables.SettingsSectionTitle
 import one.only.player.settings.extensions.name
 import one.only.player.settings.screens.about.effect.FlowLightBackground
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -129,6 +125,8 @@ fun AboutPreferencesScreen(
                 backdrop = backdrop,
             )
             Spacer(Modifier.height(AboutLayoutDefaults.InformationSectionSpacing))
+            SettingsSectionTitle(stringResource(R.string.settings_section_device_diagnostics))
+            Spacer(Modifier.height(AboutLayoutDefaults.CardSpacing))
             AboutPanel(
                 backdrop = backdrop,
                 isDarkTheme = isDarkTheme,
@@ -136,13 +134,13 @@ fun AboutPreferencesScreen(
             ) {
                 PreferenceItem(
                     title = stringResource(R.string.architecture),
-                    description = rememberPrimaryArchitecture(),
+                    value = rememberPrimaryArchitecture(),
                     icon = AppIcons.Decoder,
                     isEnabled = true,
                 )
                 PreferenceItem(
                     title = stringResource(R.string.android_version),
-                    description = rememberAndroidVersion(),
+                    value = rememberAndroidVersion(),
                     icon = AppIcons.AndroidDevice,
                     isEnabled = true,
                 )
@@ -153,6 +151,8 @@ fun AboutPreferencesScreen(
                     onClick = onLogsClick,
                 )
             }
+            Spacer(Modifier.height(AboutLayoutDefaults.CardSpacing))
+            SettingsSectionTitle(stringResource(R.string.update_notification_channel))
             Spacer(Modifier.height(AboutLayoutDefaults.CardSpacing))
             UpdateSection(
                 uiState = uiState,
@@ -253,7 +253,11 @@ private fun UpdateSection(
     backdrop: LayerBackdrop?,
     isDarkTheme: Boolean,
 ) {
-    var isUpdateChannelDialogOpen by rememberSaveable { mutableStateOf(false) }
+    val download = uiState.downloadState
+    val ready = download.takeIf { it.isReadyToInstall }?.info
+    val candidate = (uiState.updateState as? UpdateState.UpdateAvailable)?.info
+    val candidateSize = candidate?.takeUnless { ready != null && download.matchesPackage(it) }
+        ?.downloadAsset?.sizeBytes?.let { updateSizeText(it) }
 
     AboutPanel(
         backdrop = backdrop,
@@ -263,28 +267,39 @@ private fun UpdateSection(
         ClickablePreferenceItem(
             modifier = Modifier.testTag("item_settings_about_check_updates"),
             title = stringResource(R.string.check_for_updates),
-            description = if (uiState.updateState == UpdateState.Idle) null else updateStatusText(uiState.updateState),
-            isEnabled = uiState.updateState != UpdateState.Checking,
+            description = when {
+                uiState.isStartingDownload -> stringResource(R.string.update_download_progress, 0)
+                download.isBusy -> download.statusText()
+                uiState.updateState != UpdateState.Idle -> listOfNotNull(updateStatusText(uiState.updateState), candidateSize).joinToString("\n")
+                else -> null
+            },
+            isEnabled = uiState.updateState != UpdateState.Checking && !uiState.isStartingDownload,
             icon = AppIcons.Update,
             onClick = { onEvent(AppUpdateUiEvent.CheckForUpdates) },
         )
-        BasicComponent(
+        if (ready != null && !uiState.isStartingDownload) {
+            val size = ready.downloadAsset?.sizeBytes?.let { updateSizeText(it) }
+            ClickablePreferenceItem(
+                modifier = Modifier.testTag("item_settings_about_downloaded_update"),
+                title = stringResource(R.string.update_notification_title, ready.latestVersion),
+                description = listOfNotNull(size, stringResource(R.string.update_download_ready)).joinToString("\n"),
+                icon = AppIcons.FileOpen,
+                onClick = { onEvent(AppUpdateUiEvent.ShowDownloadedUpdate) },
+            )
+        }
+        PopupMenuPreferenceItem(
             modifier = Modifier.squircleClip(16.dp).testTag("item_settings_about_update_channel"),
             title = stringResource(R.string.update_channel),
-            summary = uiState.updateChannel.name(),
-            startAction = {
-                MiuixIcon(
-                    imageVector = AppIcons.Transfer,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                    tint = MiuixTheme.colorScheme.onSurface,
+            value = uiState.updateChannel.name(),
+            icon = AppIcons.Transfer,
+            menuItems = UpdateChannel.entries.map { channel ->
+                AppPopupMenuItem(
+                    text = channel.name(),
+                    testTag = "option_settings_about_update_channel_${channel.name.lowercase()}",
+                    isSelected = channel == uiState.updateChannel,
+                    onClick = { onEvent(AppUpdateUiEvent.SetUpdateChannel(channel)) },
                 )
             },
-            endActions = {
-                DropdownArrowEndAction(actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions)
-            },
-            holdDownState = isUpdateChannelDialogOpen,
-            onClick = { isUpdateChannelDialogOpen = true },
         )
         PreferenceSwitch(
             modifier = Modifier.testTag("switch_settings_about_check_updates_on_startup"),
@@ -293,26 +308,10 @@ private fun UpdateSection(
             onClick = { onEvent(AppUpdateUiEvent.ToggleCheckOnStartup) },
         )
     }
-
-    AppDialogHost(dialog = Unit.takeIf { isUpdateChannelDialogOpen }) {
-        OptionsDialog(
-            text = stringResource(R.string.update_channel),
-            onDismissClick = { isUpdateChannelDialogOpen = false },
-        ) {
-            items(UpdateChannel.entries) { channel ->
-                RadioTextButton(
-                    modifier = Modifier.testTag("option_settings_about_update_channel_${channel.name.lowercase()}"),
-                    text = channel.name(),
-                    isSelected = channel == uiState.updateChannel,
-                    onClick = {
-                        isUpdateChannelDialogOpen = false
-                        onEvent(AppUpdateUiEvent.SetUpdateChannel(channel))
-                    },
-                )
-            }
-        }
-    }
 }
+
+@Composable
+private fun updateSizeText(bytes: Long): String = stringResource(R.string.update_download_size, Formatter.formatFileSize(LocalContext.current, bytes))
 
 @Composable
 private fun updateStatusText(state: UpdateState): String = when (state) {

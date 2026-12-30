@@ -9,6 +9,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import one.only.player.core.common.Dispatcher
@@ -51,6 +53,7 @@ class LocalMediaRepository @Inject constructor(
     private val remoteServerDao: RemoteServerDao,
     private val subtitleCalibrationDao: SubtitleCalibrationDao,
     private val directoryDao: DirectoryDao,
+    private val folderDirectoryCache: FolderDirectoryCache,
     private val mediaService: MediaService,
     private val mediaSynchronizer: MediaSynchronizer,
     private val favoriteRepository: FavoriteRepository,
@@ -118,6 +121,19 @@ class LocalMediaRepository @Inject constructor(
         )
     }
 
+    override fun observeFolderSummaries(): Flow<List<FolderSummary>> = directoryDao.observeVideoCounts().map { rows ->
+        rows.map {
+            FolderSummary(
+                path = StoragePath.of(it.path),
+                modified = it.modified,
+                total = it.total,
+                recycled = it.recycled,
+                totalBytes = it.totalBytes,
+                recycledBytes = it.recycledBytes,
+            )
+        }
+    }.flowOn(defaultDispatcher)
+
     override fun getFoldersFlow(): Flow<List<Folder>> = combine(
         directoryDao.getAll(),
         getVideosFlow(),
@@ -138,6 +154,10 @@ class LocalMediaRepository @Inject constructor(
         }
     }.flowOn(defaultDispatcher)
 
+    override fun getFolderDirectoriesFlow(): Flow<List<Folder>> = folderDirectoryCache.directoriesFlow.filterNotNull()
+
+    override fun getCachedFolderDirectories(): List<Folder>? = folderDirectoryCache.directoriesFlow.value
+
     override suspend fun getVideoByUri(uri: String): Video? = findMediumWithInfo(uri)?.toVideo()
 
     override suspend fun getVideoState(uri: String): VideoState? = mediumStateDao.get(resolveCanonicalMediaUri(uri))?.toVideoState()
@@ -156,18 +176,20 @@ class LocalMediaRepository @Inject constructor(
 
     override suspend fun getCanonicalMediaUri(uri: String): String = resolveCanonicalMediaUri(uri)
 
-    override suspend fun getRemotePlaybackStates(stateKeys: List<String>): Map<String, RemotePlaybackInfo> {
-        if (stateKeys.isEmpty()) return emptyMap()
-        return stateKeys
+    override fun getRemotePlaybackStatesFlow(stateKeys: List<String>): Flow<Map<String, RemotePlaybackInfo>> {
+        if (stateKeys.isEmpty()) return flowOf(emptyMap())
+        val stateFlows = stateKeys
             .distinct()
             .chunked(SQLITE_VARIABLE_LIMIT)
-            .flatMap { chunk -> mediumStateDao.getAll(chunk) }
-            .associate { entity ->
+            .map { chunk -> mediumStateDao.getAllAsFlow(chunk) }
+        return combine(stateFlows) { states ->
+            states.flatMap { it }.associate { entity ->
                 entity.uriString to RemotePlaybackInfo(
                     playbackPosition = entity.playbackPosition,
                     lastPlayedTime = entity.lastPlayedTime,
                 )
             }
+        }.flowOn(defaultDispatcher)
     }
 
     override suspend fun updateMediumLastPlayedTime(uri: String, lastPlayedTime: Long) {

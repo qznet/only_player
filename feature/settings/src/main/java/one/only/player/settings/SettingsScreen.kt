@@ -49,7 +49,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SettingsScreen(
-    onNavigateUp: (() -> Unit)? = null,
+    onNavigateUp: () -> Unit,
     onItemClick: (Setting) -> Unit,
 ) {
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
@@ -124,25 +124,15 @@ fun SettingsScreen(
                 } else {
                     AppTopAppBar(
                         title = stringResource(id = R.string.settings),
-                        scrollBehavior = scrollBehavior,
-                        navigationIcon = if (onNavigateUp != null) {
-                            {
-                                MiuixIconButton(
-                                    onClick = onNavigateUp,
-                                    modifier = Modifier
-                                        .padding(start = 12.dp)
-                                        .testTag("button_settings_back"),
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = AppIcons.ArrowBack,
-                                        contentDescription = stringResource(id = R.string.navigate_up),
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                    )
-                                }
+                        navigationIcon = {
+                            MiuixIconButton(
+                                onClick = onNavigateUp,
+                                modifier = Modifier.padding(start = 12.dp).testTag("button_settings_back"),
+                            ) {
+                                MiuixIcon(AppIcons.ArrowBack, stringResource(R.string.navigate_up), tint = MiuixTheme.colorScheme.onSurface)
                             }
-                        } else {
-                            {}
                         },
+                        scrollBehavior = scrollBehavior,
                         actions = {
                             MiuixIconButton(
                                 onClick = { isSearchActive = true },
@@ -268,20 +258,18 @@ internal enum class SettingRow(
     APPEARANCE(
         titleResId = R.string.appearance_name,
         descriptionResId = R.string.appearance_description,
-        icon = { AppIcons.Appearance },
+        icon = { AppIcons.PaintBucket },
         setting = Setting.APPEARANCE,
         subSettingResIds = listOf(
             R.string.theme_mode,
             R.string.dark_theme,
             R.string.dynamic_theme,
-            R.string.app_icon_style,
             R.string.app_language,
             R.string.app_language_description,
             R.string.home_title_long_press_to_root,
             R.string.home_title_long_press_to_root_description,
             R.string.navigation_bar_style,
             R.string.navigation_bar_style_standard,
-            R.string.navigation_bar_style_floating,
             R.string.navigation_bar_style_miuix,
             R.string.top_bar_style,
             R.string.popup_menu_style,
@@ -291,8 +279,12 @@ internal enum class SettingRow(
             R.string.top_bar_blur_description,
             R.string.floating_navigation_bar_blur,
             R.string.floating_navigation_bar_blur_description,
-            R.string.show_cloud_tab,
-            R.string.show_cloud_tab_description,
+            R.string.customize_navigation,
+            R.string.customize_navigation_description,
+            R.string.navigation_start_page,
+            R.string.watch_history,
+            R.string.playlists,
+            R.string.tab_cloud,
             R.string.predictive_back_gesture,
             R.string.app_scale,
         ),
@@ -333,7 +325,6 @@ internal enum class SettingRow(
             R.string.remember_player_screen_orientation,
             R.string.remember_brightness_level,
             R.string.controller_timeout,
-            R.string.dim_video_when_controls_visible,
             R.string.customize_player_controls,
             R.string.customize_player_controls_description,
             R.string.volume_brightness_bar_style,

@@ -7,7 +7,7 @@ import kotlinx.coroutines.runBlocking
 import one.only.player.core.common.AppLanguageManager
 import one.only.player.core.common.AppThemeMode
 import one.only.player.core.common.AppThemeModeManager
-import one.only.player.core.model.AppIconStyle
+import one.only.player.core.model.AppEntry
 import one.only.player.core.model.AppScale
 import one.only.player.core.model.ApplicationPreferences
 import one.only.player.core.model.AudioEqualizerBand
@@ -112,10 +112,6 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "appearance.dynamic_colors" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldUseDynamicColors = isEnabled)
         }
-        "appearance.icon_style" -> {
-            val style = enumValue<AppIconStyle>(value.requiredString(EXTRA_VALUE))
-            preferencesRepository().updateApplicationPreferences { it.copy(appIconStyle = style) }
-        }
         "appearance.title_long_press_home" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldNavigateHomeOnTitleLongPress = isEnabled)
         }
@@ -155,8 +151,17 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "appearance.predictive_back" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldEnablePredictiveBack = isEnabled)
         }
-        "appearance.show_cloud_tab" -> updateApplicationBoolean(value) { preferences, isEnabled ->
-            preferences.copy(shouldShowCloudTab = isEnabled)
+        "appearance.navigation_tabs" -> {
+            val tabs = value.requiredString(EXTRA_VALUE).split(',').map { enumValue<AppEntry>(it.trim()) }
+            val repository = preferencesRepository()
+            val navigation = repository.applicationPreferences.value.bottomNavigation.arrange(tabs)
+            repository.updateApplicationPreferences { it.copy(bottomNavigation = navigation) }
+        }
+        "appearance.start_page" -> {
+            val page = enumValue<AppEntry>(value.requiredString(EXTRA_VALUE))
+            val repository = preferencesRepository()
+            val navigation = repository.applicationPreferences.value.bottomNavigation.startOn(page)
+            repository.updateApplicationPreferences { it.copy(bottomNavigation = navigation) }
         }
         "media.mark_last_played" -> updateApplicationBoolean(value) { preferences, isEnabled ->
             preferences.copy(shouldMarkLastPlayedMedia = isEnabled)
@@ -198,9 +203,6 @@ internal suspend fun DebugCommandEntryPoint.setSetting(
         "player.controller_timeout_preset" -> {
             val preset = enumValue<ControllerAutoHidePreset>(value.requiredString(EXTRA_VALUE))
             preferencesRepository().updatePlayerPreferences { it.copy(controllerAutoHidePreset = preset) }
-        }
-        "player.dim_video_controls" -> updatePlayerBoolean(value) { preferences, isEnabled ->
-            preferences.copy(shouldDimVideoWhenControlsVisible = isEnabled)
         }
         "player.controls_layout" -> {
             val layout = enumValue<PlayerControlsLayout>(value.requiredString(EXTRA_VALUE))
@@ -432,7 +434,6 @@ internal suspend fun DebugCommandEntryPoint.toggleSetting(target: String?) {
         "appearance.top_bar_blur" -> toggleApplication { it.copy(shouldBlurTopBar = !it.shouldBlurTopBar) }
         "appearance.navigation_bar_blur" -> toggleApplication { it.copy(shouldBlurNavigationBar = !it.shouldBlurNavigationBar) }
         "appearance.predictive_back" -> toggleApplication { it.copy(shouldEnablePredictiveBack = !it.shouldEnablePredictiveBack) }
-        "appearance.show_cloud_tab" -> toggleApplication { it.copy(shouldShowCloudTab = !it.shouldShowCloudTab) }
         "media.mark_last_played" -> toggleApplication { it.copy(shouldMarkLastPlayedMedia = !it.shouldMarkLastPlayedMedia) }
         "media.restore_last_played_in_folders" -> toggleApplication { it.copy(shouldRestoreLastPlayedMediaInFolders = !it.shouldRestoreLastPlayedMediaInFolders) }
         "media.ignore_nomedia" -> toggleApplication { it.copy(shouldIgnoreNoMediaFiles = !it.shouldIgnoreNoMediaFiles) }
@@ -444,7 +445,6 @@ internal suspend fun DebugCommandEntryPoint.toggleSetting(target: String?) {
         "player.auto_pip" -> togglePlayer { it.copy(shouldAutoEnterPip = !it.shouldAutoEnterPip) }
         "player.background_play" -> togglePlayer { it.copy(shouldAutoPlayInBackground = !it.shouldAutoPlayInBackground) }
         "player.remember_brightness" -> togglePlayer { it.copy(shouldRememberPlayerBrightness = !it.shouldRememberPlayerBrightness) }
-        "player.dim_video_controls" -> togglePlayer { it.copy(shouldDimVideoWhenControlsVisible = !it.shouldDimVideoWhenControlsVisible) }
         "player.hide_single_video_skip_controls" -> togglePlayer {
             it.copy(shouldHideSingleVideoSkipControls = !it.shouldHideSingleVideoSkipControls)
         }

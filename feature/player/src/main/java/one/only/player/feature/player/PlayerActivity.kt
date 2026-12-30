@@ -32,7 +32,6 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -99,7 +98,6 @@ import one.only.player.core.model.PictureInPictureMode
 import one.only.player.core.model.StoragePath
 import one.only.player.core.model.ThemeConfig
 import one.only.player.core.ui.components.AppDialogHost
-import one.only.player.core.ui.designsystem.LocalAppIconStyle
 import one.only.player.core.ui.extensions.scaledAppContext
 import one.only.player.core.ui.theme.OnlyPlayerTheme
 import one.only.player.feature.player.extensions.OpenDocumentWithInitialUri
@@ -115,6 +113,7 @@ import one.only.player.feature.player.extensions.toOnlineSubtitleMessageResId
 import one.only.player.feature.player.extensions.uriToSubtitleConfiguration
 import one.only.player.feature.player.service.CustomCommands
 import one.only.player.feature.player.service.PlayerService
+import one.only.player.feature.player.service.VideoFormatInfo
 import one.only.player.feature.player.service.addAudioTrack
 import one.only.player.feature.player.service.addSubtitleTrack
 import one.only.player.feature.player.service.hideCustomPictureInPicture
@@ -417,76 +416,72 @@ open class PlayerActivity : AppCompatActivity() {
                 },
                 shouldUseDynamicColor = uiState.applicationPreferences.shouldUseDynamicColors,
             ) {
-                CompositionLocalProvider(
-                    LocalAppIconStyle provides uiState.applicationPreferences.appIconStyle,
-                ) {
-                    MediaPlayerScreen(
-                        modifier = Modifier.semantics {
-                            testTagsAsResourceId = true
-                        },
-                        player = player,
-                        videoOutputGeneration = videoOutputGeneration,
-                        viewModel = viewModel,
-                        subtitlePanelViewModel = subtitlePanelViewModel,
-                        playerPreferences = uiState.playerPreferences ?: return@CompositionLocalProvider,
-                        externalSubtitleFontSource = uiState.externalSubtitleFontSource,
-                        onSelectSubtitleClick = ::chooseLocalSubtitle,
-                        onSelectAudioTrackClick = ::chooseLocalAudioTrack,
-                        onRemoveAudioTrackClick = ::removeAddedAudioTrack,
-                        onAddOnlineSubtitleClick = ::addOnlineSubtitle,
-                        onSaveSubtitleClick = ::saveSubtitle,
-                        onRemoveSubtitleClick = ::removeAddedSubtitle,
-                        onUndoSubtitleRemoval = ::undoSubtitleRemoval,
-                        onSaveSubtitleToLibrary = { subtitlePanelViewModel.saveToDirectory(it, onChooseDirectory = ::chooseSubtitleDirectory) },
-                        onImportSubtitleFonts = {
-                            subtitlePanelViewModel.setPickerOpen(true)
-                            subtitleFontsLauncher.launch(arrayOf("*/*"))
-                        },
-                        onImportSubtitleFontDirectory = {
-                            subtitlePanelViewModel.setPickerOpen(true)
-                            subtitleFontDirectoryLauncher.launch(null)
-                        },
-                        onSelectSubtitleDirectory = ::chooseSubtitleDirectory,
-                        onBackClick = { finishAndStopPlayerSession() },
-                        onPlayInBackgroundClick = {
-                            notificationPermission.playInBackground {
-                                shouldPlayInBackground = true
-                                finish()
-                            }
-                        },
-                        isTakingScreenshot = isTakingScreenshot,
-                        onScreenshotClick = screenshotClick@{
-                            if (isTakingScreenshot) return@screenshotClick
-                            lifecycleScope.launch {
-                                isTakingScreenshot = true
-                                try {
-                                    val messageResId = runCatching {
-                                        if (saveCurrentFrameScreenshot()) {
-                                            one.only.player.core.ui.R.string.screenshot_saved
-                                        } else {
-                                            one.only.player.core.ui.R.string.screenshot_failed
-                                        }
-                                    }.getOrElse {
-                                        Logger.error(TAG, "Failed to take screenshot", it)
+                MediaPlayerScreen(
+                    modifier = Modifier.semantics {
+                        testTagsAsResourceId = true
+                    },
+                    player = player,
+                    videoOutputGeneration = videoOutputGeneration,
+                    viewModel = viewModel,
+                    subtitlePanelViewModel = subtitlePanelViewModel,
+                    playerPreferences = uiState.playerPreferences ?: return@OnlyPlayerTheme,
+                    externalSubtitleFontSource = uiState.externalSubtitleFontSource,
+                    onSelectSubtitleClick = ::chooseLocalSubtitle,
+                    onSelectAudioTrackClick = ::chooseLocalAudioTrack,
+                    onRemoveAudioTrackClick = ::removeAddedAudioTrack,
+                    onAddOnlineSubtitleClick = ::addOnlineSubtitle,
+                    onSaveSubtitleClick = ::saveSubtitle,
+                    onRemoveSubtitleClick = ::removeAddedSubtitle,
+                    onUndoSubtitleRemoval = ::undoSubtitleRemoval,
+                    onSaveSubtitleToLibrary = { subtitlePanelViewModel.saveToDirectory(it, onChooseDirectory = ::chooseSubtitleDirectory) },
+                    onImportSubtitleFonts = {
+                        subtitlePanelViewModel.setPickerOpen(true)
+                        subtitleFontsLauncher.launch(arrayOf("*/*"))
+                    },
+                    onImportSubtitleFontDirectory = {
+                        subtitlePanelViewModel.setPickerOpen(true)
+                        subtitleFontDirectoryLauncher.launch(null)
+                    },
+                    onSelectSubtitleDirectory = ::chooseSubtitleDirectory,
+                    onBackClick = { finishAndStopPlayerSession() },
+                    onPlayInBackgroundClick = {
+                        notificationPermission.playInBackground {
+                            shouldPlayInBackground = true
+                            finish()
+                        }
+                    },
+                    isTakingScreenshot = isTakingScreenshot,
+                    onScreenshotClick = screenshotClick@{
+                        if (isTakingScreenshot) return@screenshotClick
+                        lifecycleScope.launch {
+                            isTakingScreenshot = true
+                            try {
+                                val messageResId = runCatching {
+                                    if (saveCurrentFrameScreenshot()) {
+                                        one.only.player.core.ui.R.string.screenshot_saved
+                                    } else {
                                         one.only.player.core.ui.R.string.screenshot_failed
                                     }
-                                    Toast.makeText(this@PlayerActivity, messageResId, Toast.LENGTH_SHORT).show()
-                                } finally {
-                                    isTakingScreenshot = false
+                                }.getOrElse {
+                                    Logger.error(TAG, "Failed to take screenshot", it)
+                                    one.only.player.core.ui.R.string.screenshot_failed
                                 }
+                                Toast.makeText(this@PlayerActivity, messageResId, Toast.LENGTH_SHORT).show()
+                            } finally {
+                                isTakingScreenshot = false
                             }
-                        },
-                        onKeyboardEventHandlerChanged = { handler ->
-                            keyboardEventHandler = handler
-                        },
+                        }
+                    },
+                    onKeyboardEventHandlerChanged = { handler ->
+                        keyboardEventHandler = handler
+                    },
+                )
+                SubtitleSaveConflictDialog(subtitlePanelViewModel, ::chooseSubtitleDirectory)
+                AppDialogHost(dialog = Unit.takeIf { notificationPermission.isSettingsDialogVisible }) {
+                    NotificationPermissionDialog(
+                        onOpenSettings = notificationPermission::openSettings,
+                        onDismissRequest = notificationPermission::dismissDialog,
                     )
-                    SubtitleSaveConflictDialog(subtitlePanelViewModel, ::chooseSubtitleDirectory)
-                    AppDialogHost(dialog = Unit.takeIf { notificationPermission.isSettingsDialogVisible }) {
-                        NotificationPermissionDialog(
-                            onOpenSettings = notificationPermission::openSettings,
-                            onDismissRequest = notificationPermission::dismissDialog,
-                        )
-                    }
                 }
             }
         }
@@ -1219,12 +1214,10 @@ open class PlayerActivity : AppCompatActivity() {
 
     private suspend fun saveCurrentFrameScreenshot(): Boolean = withContext(Dispatchers.Main) {
         val videoView = findPlayerVideoView() ?: return@withContext false
+        val videoFormat = mediaController.getSurfacePixelCopyVideoFormat()
         val bitmap = when (videoView) {
-            is SurfaceView -> copySurfaceView(
-                surfaceView = videoView,
-                shouldUseBt709ColorSpace = mediaController.shouldUseBt709ForSurfacePixelCopy(),
-            )
-            is TextureView -> copyTextureView(videoView)
+            is SurfaceView -> copySurfaceView(videoView, videoFormat)
+            is TextureView -> copyTextureView(videoView, videoFormat)
             else -> null
         } ?: return@withContext false
 
@@ -1239,16 +1232,18 @@ open class PlayerActivity : AppCompatActivity() {
 
     private suspend fun copySurfaceView(
         surfaceView: SurfaceView,
-        shouldUseBt709ColorSpace: Boolean,
+        videoFormat: VideoFormatInfo?,
     ): Bitmap? {
         if (surfaceView.width <= 0 || surfaceView.height <= 0) return null
         if (!surfaceView.holder.surface.isValid) return null
 
-        val bitmap = createSurfacePixelCopyBitmap(
-            width = surfaceView.width,
-            height = surfaceView.height,
-            shouldUseBt709ColorSpace = shouldUseBt709ColorSpace,
-        )
+        val shouldUseBt709ColorSpace = videoFormat.shouldUseBt709ForSurfacePixelCopy()
+        val bitmap = createHdrScreenshotBitmap(surfaceView.width, surfaceView.height, videoFormat)
+            ?: createSurfacePixelCopyBitmap(
+                width = surfaceView.width,
+                height = surfaceView.height,
+                shouldUseBt709ColorSpace = shouldUseBt709ColorSpace,
+            )
         return suspendCancellableCoroutine { continuation ->
             try {
                 PixelCopy.request(
@@ -1273,10 +1268,14 @@ open class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun copyTextureView(textureView: TextureView): android.graphics.Bitmap? {
+    private fun copyTextureView(
+        textureView: TextureView,
+        videoFormat: VideoFormatInfo?,
+    ): Bitmap? {
         if (textureView.width <= 0 || textureView.height <= 0) return null
 
-        val bitmap = createBitmap(textureView.width, textureView.height)
+        val bitmap = createHdrScreenshotBitmap(textureView.width, textureView.height, videoFormat)
+            ?: createBitmap(textureView.width, textureView.height)
         return textureView.getBitmap(bitmap)
     }
 

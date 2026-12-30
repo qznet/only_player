@@ -42,20 +42,18 @@ import one.only.player.core.ui.components.AppTopAppBar
 import one.only.player.core.ui.components.AppVerticalScrollbar
 import one.only.player.core.ui.components.CancelButton
 import one.only.player.core.ui.components.CardItemGap
+import one.only.player.core.ui.components.MediaMessageState
 import one.only.player.core.ui.components.PageContentTopPadding
 import one.only.player.core.ui.components.SearchTopAppBar
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.extensions.copy
 import one.only.player.core.ui.extensions.subtractBottomPadding
 import one.only.player.core.ui.extensions.withBottomFallback
-import one.only.player.core.ui.navigation.MiuixBackHandler
 import one.only.player.feature.videopicker.composables.CreatePlaylistDialog
 import one.only.player.feature.videopicker.composables.FolderThumbnail
 import one.only.player.feature.videopicker.composables.LibraryEntryItem
 import one.only.player.feature.videopicker.composables.LibraryIconThumb
 import one.only.player.feature.videopicker.composables.MediaItemContentPadding
-import one.only.player.feature.videopicker.composables.MediaMessageActionButton
-import one.only.player.feature.videopicker.composables.MediaMessageState
 import one.only.player.feature.videopicker.composables.MenuAction
 import one.only.player.feature.videopicker.composables.VideoName
 import one.only.player.feature.videopicker.composables.VideoThumbnail
@@ -69,8 +67,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun PlaylistsRoute(
+    onOpenPlaylist: (Long) -> Unit,
     viewModel: PlaylistsViewModel = hiltViewModel(),
-    onNavigateUp: () -> Unit,
     onPlayVideos: (Video, PlayerPreferences, List<Uri>) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -82,16 +80,16 @@ fun PlaylistsRoute(
     }
 
     PlaylistsScreen(
+        onOpenPlaylist = onOpenPlaylist,
         uiState = uiState,
-        onNavigateUp = onNavigateUp,
         onEvent = viewModel::onEvent,
     )
 }
 
 @Composable
 internal fun PlaylistsScreen(
+    onOpenPlaylist: (Long) -> Unit,
     uiState: PlaylistsUiState,
-    onNavigateUp: () -> Unit = {},
     onEvent: (PlaylistsUiEvent) -> Unit = {},
 ) {
     var isSearchActive by rememberSaveable { mutableStateOf(uiState.searchQuery.isNotEmpty()) }
@@ -107,10 +105,6 @@ internal fun PlaylistsScreen(
         if (uiState.searchQuery.isNotEmpty()) {
             isSearchActive = true
         }
-    }
-
-    MiuixBackHandler(enabled = isDetail && !isSearchActive) {
-        onEvent(PlaylistsUiEvent.NavigateParent)
     }
 
     AppScaffold(
@@ -138,26 +132,6 @@ internal fun PlaylistsScreen(
                     AppTopAppBar(
                         title = title,
                         scrollBehavior = scrollBehavior,
-                        navigationIcon = {
-                            MiuixIconButton(
-                                onClick = {
-                                    if (isDetail) {
-                                        onEvent(PlaylistsUiEvent.NavigateParent)
-                                    } else {
-                                        onNavigateUp()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .padding(start = 12.dp)
-                                    .testTag("btn_playlists_back"),
-                            ) {
-                                MiuixIcon(
-                                    imageVector = AppIcons.ArrowBack,
-                                    contentDescription = stringResource(id = R.string.navigate_up),
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                        },
                         actions = {
                             MiuixIconButton(
                                 onClick = { isSearchActive = true },
@@ -188,7 +162,7 @@ internal fun PlaylistsScreen(
                                     modifier = Modifier.testTag("btn_playlists_add"),
                                 ) {
                                     MiuixIcon(
-                                        imageVector = AppIcons.Add,
+                                        imageVector = AppIcons.AddPlain,
                                         contentDescription = stringResource(R.string.create_playlist),
                                         tint = MiuixTheme.colorScheme.onSurface,
                                     )
@@ -215,18 +189,6 @@ internal fun PlaylistsScreen(
                     title = stringResource(if (isDetail) R.string.empty_playlist else R.string.no_playlists),
                     message = stringResource(if (isDetail) R.string.empty_playlist_hint else R.string.empty_playlists_hint),
                     contentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp).withBottomFallback(),
-                    action = if (isDetail) {
-                        null
-                    } else {
-                        {
-                            MediaMessageActionButton(
-                                text = stringResource(R.string.create_playlist),
-                                icon = AppIcons.Add,
-                                onClick = { shouldShowCreateDialog = true },
-                                testTag = "btn_playlists_empty_create",
-                            )
-                        }
-                    },
                 )
             } else {
                 val listContentPadding = innerPadding.copy(top = PageContentTopPadding, start = 0.dp).withBottomFallback()
@@ -262,7 +224,7 @@ internal fun PlaylistsScreen(
                             ) { playlist ->
                                 PlaylistCollectionItem(
                                     playlist = playlist,
-                                    onClick = { onEvent(PlaylistsUiEvent.OpenPlaylist(playlist.id)) },
+                                    onClick = { onOpenPlaylist(playlist.id) },
                                     onRename = { renamingPlaylist = playlist },
                                     onDelete = { deletingPlaylist = playlist },
                                 )
